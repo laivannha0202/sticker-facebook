@@ -33,6 +33,8 @@ npm start
 
 ## Gửi sticker
 
+Từ 0.8.0, extension thử nhận diện liên kết hồ sơ Facebook trong đầu chat/bảng thông tin và xác minh ID hoặc username chính xác qua cầu nối. Nếu có hồ sơ rõ ràng, chat mới cũng gửi một lần bấm mà không cần tin nhắn đến trước. Kết quả được cache trong tab; gửi được sẽ nhớ ánh xạ. Nếu Messenger không hiện liên kết hồ sơ, nhiều hồ sơ cùng xuất hiện hoặc API không xác minh được, vẫn cần chọn người nhận một lần. Không đoán theo tên hiển thị và không quét liên kết trong tin nhắn.
+
 - Bấm **Thêm ảnh**, nhập PNG/JPEG/WebP, đặt tên và **Lưu sticker**.
 - Với chat chưa ghép: chọn sticker, chọn đúng người nhận E2EE theo tên/ID Facebook rồi gửi một lần. Có thể tìm người nhận chủ động, không bắt buộc chờ tin nhắn mới; khả năng tìm kiếm phụ thuộc Meta.
 - Chat đã ghép: **bấm ảnh sticker là gửi ngay**, không có hộp xác nhận.

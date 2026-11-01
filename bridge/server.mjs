@@ -84,6 +84,22 @@ export const server=http.createServer(async(req,res)=>{
       }
       return reply(200,{ready,routes});
     }
+    if(req.method==='POST'&&req.url==='/resolve-chat'){
+      if(!ready)return reply(409,{error:'E2EE chưa sẵn sàng.'});
+      const {identity}=await body(req);
+      let person;
+      if(typeof identity?.userId==='string'&&/^\d{5,20}$/.test(identity.userId)){
+        person=await client.getUserInfo(BigInt(identity.userId));
+        if(String(person?.id)!==identity.userId)person=null;
+      }else if(typeof identity?.username==='string'&&/^[A-Za-z0-9.]{2,100}$/.test(identity.username)){
+        const found=await client.searchUsers(identity.username);
+        const exact=found.filter(p=>p.username?.toLowerCase()===identity.username.toLowerCase());
+        if(exact.length===1)person=exact[0];
+      }
+      if(!person?.name||!/^\d{5,20}$/.test(String(person.id)))return reply(409,{error:'Chưa xác minh được hồ sơ trong khung chat. Cần chọn người nhận một lần.'});
+      const recipientId=String(person.id);candidates.set(recipientId,person.name);
+      return reply(200,{recipientId,name:person.name});
+    }
     if(req.method==='POST'&&req.url==='/diagnostic'){
       const data=await body(req);
       diagnostic={at:new Date().toISOString(),phase:String(data.phase||'unknown').slice(0,40),sources:Array.isArray(data.sources)?data.sources.slice(0,2).map(s=>({platform:s.platform==='messenger'?'messenger':'facebook',permission:s.permission===true,hasUser:s.hasUser===true,hasSession:s.hasSession===true})):[]};

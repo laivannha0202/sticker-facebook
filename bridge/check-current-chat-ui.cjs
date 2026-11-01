@@ -16,6 +16,7 @@ const assert=require('node:assert/strict');
    const data={stickers:[{id:'mock',name:'Mock sticker',data:canvas.toDataURL()}],routeBindings:{}};
    window.chrome={storage:{local:{get:async defaults=>({...defaults,...data}),set:async next=>Object.assign(data,next)},onChanged:{addListener(fn){window.testStorageChange=fn;}}},runtime:{
     sendMessage:async msg=>{
+     if(msg.type==='bridge-resolve-chat')return {ok:true,data:{recipientId:msg.identity.userId,name:'New mock person'}};
      if(msg.type==='remove-background'){if(msg.method==='grabcut')window.testGrabcutRequests.push(msg);else window.testAIRequests++;return {ok:true,data:{image:canvas.toDataURL(),elapsedMs:10}};}
      if(msg.type==='bridge-routes'){window.testRoutes++;return {ok:true,data:{ready:true,routes:[{recipientId:'10001',name:'Mock recipient'}]}};}
      if(msg.type==='bridge-sticker'){window.testSends.push(msg);return {ok:true,data:{messageId:'mock-message'}};}
@@ -24,6 +25,7 @@ const assert=require('node:assert/strict');
    }};
   });
   await page.addScriptTag({path:path.resolve(__dirname,'../image.js')});
+  await page.addScriptTag({path:path.resolve(__dirname,'../chat-recipient.js')});
   await page.addScriptTag({path:path.resolve(__dirname,'../content.js')});
   await page.getByRole('button',{name:'✦ Sticker của tôi',exact:true}).click();
   await page.locator('.choose').click();
@@ -83,6 +85,14 @@ const assert=require('node:assert/strict');
   },fixture);
   const dimensions=await page.locator('.grid').evaluate(grid=>({vertical:grid.scrollHeight>grid.clientHeight,noHorizontal:grid.scrollWidth<=grid.clientWidth,columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length}));
   assert.equal(dimensions.vertical,true);assert.equal(dimensions.noHorizontal,true);assert.equal(dimensions.columns,3);
+  await page.evaluate(()=>{
+    const main=document.createElement('main');main.setAttribute('role','main');main.innerHTML='<a href="https://www.facebook.com/profile.php?id=100000000000002">New mock person</a>';document.body.prepend(main);
+    history.pushState({},'', '/e2ee/t/90003');
+  });
+  await page.locator('.choose').first().click();
+  await page.waitForFunction(()=>window.testSends.length===3);
+  assert.equal(await page.evaluate(()=>window.testSends[2].recipientId),'100000000000002');
+  assert.equal(dialogs,0);
   console.log('PASS: send flow, preview edits, 30 long-name stickers wrap into 3 columns with vertical scroll and no horizontal overflow. No real messages sent.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

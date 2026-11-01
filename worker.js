@@ -52,6 +52,12 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
       return bridge('/search?q='+encodeURIComponent(msg.query));
     }
     if(msg.type==='bridge-auto-connect')return ensureConnected();
+    if(msg.type==='bridge-resolve-chat'){
+      const tab=sender.tab&&await chrome.tabs.get(sender.tab.id);
+      const url=tab?.url&&new URL(tab.url);
+      if(!url||!['www.messenger.com','messenger.com'].includes(url.hostname)||url.pathname.match(/^\/(?:e2ee\/)?t\/(\d+)/)?.[1]!==msg.threadId)throw Error('Khung chat đã thay đổi.');
+      return bridge('/resolve-chat','POST',{identity:msg.identity});
+    }
     if(msg.type==='bridge-connect'){
       if(sender.url!==chrome.runtime.getURL('options.html'))throw Error('Connect through extension settings.');
       return ensureConnected(true);

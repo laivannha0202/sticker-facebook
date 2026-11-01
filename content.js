@@ -33,6 +33,7 @@
   };
   let stickers=[],pending=[],draft=null,original=null,target=null,busy=false,recipientWatcher=null,sendInProgress=false,stickerRequest=0;
   const preparedStickers=new Map();
+  const resolvedChats=new Map();
   function prepareSticker(sticker){
     if(preparedStickers.has(sticker.data))return preparedStickers.get(sticker.data);
     const preparing=(async()=>{
@@ -252,6 +253,27 @@
     try{
       const {routeBindings:knownBindings={}}=await chrome.storage.local.get({routeBindings:{}});
       const clickedThread=clickedPath.match(/^\/(?:e2ee\/)?t\/(\d+)/)?.[1];
+      if(!setupOnly&&clickedThread){
+        // Only profile links in the active conversation header/info panel.
+        // Never inspect message links or the left-hand conversation list.
+        const links=[];
+        for(const anchor of document.querySelectorAll('[role="main"] a[href], [role="complementary"] a[href]')){
+          if(!visible(anchor))continue;
+          const main=anchor.closest('[role="main"]'),box=anchor.getBoundingClientRect();
+          const inHeader=main&&box.top<main.getBoundingClientRect().top+110;
+          const inInfo=!!anchor.closest('[role="complementary"]');
+          if(inHeader||inInfo)links.push(anchor.href);
+        }
+        const identity=ChatRecipient.uniqueIdentity(links);
+        if(identity){
+          const cacheKey=clickedThread+':'+JSON.stringify(identity);
+          let resolved=resolvedChats.get(cacheKey);
+          if(!resolved){status('Đang nhận diện người trong khung chat…');resolved=await chrome.runtime.sendMessage({type:'bridge-resolve-chat',threadId:clickedThread,identity});if(resolved.ok)resolvedChats.set(cacheKey,resolved);}
+          if(request!==stickerRequest||location.pathname!==clickedPath)return;
+          if(resolved.ok)knownBindings[clickedThread]=resolved.data.recipientId;
+          else if(!knownBindings[clickedThread])status(resolved.error);
+        }
+      }
       if(!setupOnly&&clickedThread&&knownBindings[clickedThread]){
         sendInProgress=true;
         try{
@@ -260,6 +282,8 @@
           status("Đang gửi…");
           const reply=await chrome.runtime.sendMessage({type:"bridge-sticker",threadId:clickedThread,recipientId:knownBindings[clickedThread],webp});
           if(!reply.ok)throw Error(reply.error);
+          const {routeBindings={}}=await chrome.storage.local.get({routeBindings:{}});
+          routeBindings[clickedThread]=knownBindings[clickedThread];await chrome.storage.local.set({routeBindings});
           status("");
         }catch(error){status("Chưa xác nhận gửi: "+error.message+". Không tự gửi lại; kiểm tra chat trước khi thử lại. Chuột phải vào sticker để đổi người nhận.");}
         finally{sendInProgress=false;}
