@@ -1,0 +1,21 @@
+import {spawn} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import assert from 'node:assert/strict';
+import {createInterface} from 'node:readline';
+const root=resolve(process.argv[2]||'dist/StickerNhaLam');
+const image=readFileSync('bridge/test-artifacts/u2net-input.png').toString('base64');
+const child=spawn(resolve(root,'StickerNhaLam.exe'),['--image-worker'],{windowsHide:true,env:{...process.env,PATH:resolve(root,'runtime'),PYTHONHOME:'',PYTHONPATH:'',STICKER_MODEL:resolve(root,'bridge/models/u2netp.onnx')},stdio:['pipe','pipe','pipe']});
+const timer=setTimeout(()=>{child.kill();throw Error('Portable worker timeout');},60000);
+let errors='',count=0;
+child.stderr.on('data',chunk=>errors+=chunk);
+const lines=createInterface({input:child.stdout});
+lines.on('line',line=>{
+ const response=JSON.parse(line);assert.equal(response.ok,true,response.error);assert.equal(Buffer.from(response.png,'base64').toString('ascii',1,4),'PNG');
+ console.log(JSON.stringify({portable:true,id:response.id,elapsedMs:response.elapsedMs}));
+ count++;if(count===2)child.stdin.end();
+});
+child.stdin.write(JSON.stringify({id:1,method:'grabcut',image,rect:[35,0,410,342],strokes:[]})+'\n');
+child.stdin.write(JSON.stringify({id:2,image})+'\n');
+child.on('error',error=>{clearTimeout(timer);throw error;});
+child.on('exit',code=>{clearTimeout(timer);assert.equal(code,0,errors);assert.equal(count,2,errors);console.log('Portable GrabCut and u2netp passed with PATH excluding system Python/Node.');});

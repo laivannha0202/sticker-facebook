@@ -6,6 +6,14 @@ Extension Chrome/Edge cho Messenger web: thư viện sticker cá nhân, gửi st
 
 ## Cài đặt
 
+### Bản portable Windows x64
+
+Gói ZIP portable gồm extension, StickerNhaLam.exe và runtime/model đi kèm. Giải nén toàn bộ, chạy EXE trước để tạo khóa riêng cho máy, rồi Load unpacked thư mục extension trong Edge/Chrome. Giữ EXE chạy trong lúc sử dụng. Không cần cài Node/Python; vẫn cần bật Developer mode và cấp quyền kết nối. Không chia sẻ lại thư mục đã chạy vì có trạng thái đăng nhập riêng — chỉ chia sẻ ZIP gốc. EXE chưa ký số, phiên bản beta. Chưa kiểm thử trên máy Windows sạch hoàn toàn.
+
+Để tự build: cài bộ môi trường bên dưới, cài PyInstaller trong bridge/.venv, chạy scripts/build-portable.ps1. Script build đóng gói các file nguồn đã track và file chưa track không bị ignore; kiểm tra nội dung trước khi phân phối.
+
+### Cài từ mã nguồn
+
 Cần **Node.js 22.12 trở lên**, **Python 3.11** cùng Windows Python Launcher (`py`), Edge hoặc Chrome.
 
 1. Tải mã nguồn bằng **Code → Download ZIP**, giải nén; hoặc clone repo.

@@ -8,5 +8,8 @@ bridge-config.js
 *.zip
 .env
 .env.*
+dist/
+build/
+*.spec
 *-diagnostic.png
 edge-window.png

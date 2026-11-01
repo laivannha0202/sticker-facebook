@@ -1,5 +1,7 @@
 # Third-party components
 
+Portable distributions additionally bundle Node.js (MIT and bundled third-party notices), CPython (PSF License), and a PyInstaller bootloader (GPL with bootloader exception). License texts and Python distribution metadata are included under runtime/. The bootloader exception permits distributing the packaged application under its own license. Complete application source is included under source/; native Messenger dependency source is linked below.
+
 - **meta-messenger.js 1.1.3** — AGPL-3.0-or-later. Unofficial Messenger transport, including E2EE StickerMessage. Source: https://github.com/yumi-team/meta-messenger.js . Native binaries are obtained by the dependency installer and are not checked into this repository.
 - **U²-Net / u2netp** — original project: https://github.com/xuebinqin/U-2-Net (Apache-2.0). ONNX weights distributed by rembg: https://github.com/danielgatis/rembg/releases/tag/v0.0.0 . Model files are downloaded locally and not redistributed in this repository.
 - **rembg** — MIT. U2netp preprocessing/postprocessing follows its BaseSession and U2netpSession implementation: https://github.com/danielgatis/rembg . This project directly invokes ONNX Runtime; it does not require installing rembg.

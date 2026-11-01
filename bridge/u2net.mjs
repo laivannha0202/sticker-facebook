@@ -11,8 +11,10 @@ export function stopU2net(){
 }
 function start(){
   const venv=fileURLToPath(new URL('./.venv/Scripts/python.exe',import.meta.url));
-  const python=existsSync(venv)?venv:'py';
-  const owned=spawn(python,['-u',fileURLToPath(new URL('./u2net-worker.py',import.meta.url))],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const portable=process.env.STICKER_IMAGE_WORKER;
+  const python=portable||(existsSync(venv)?venv:'py');
+  const args=portable?['--image-worker']:['-u',fileURLToPath(new URL('./u2net-worker.py',import.meta.url))];
+  const owned=spawn(python,args,{windowsHide:true,stdio:['pipe','pipe','pipe']});
   child=owned;
   const lines=createInterface({input:owned.stdout});
   owned.stderr.on('data',()=>{}); // No image data or session material in logs.

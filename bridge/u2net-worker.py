@@ -13,7 +13,7 @@ import time
 import numpy as np
 from PIL import Image, ImageOps
 
-MODEL = Path(__file__).parent / 'models' / 'u2netp.onnx'
+MODEL = Path(os.environ.get('STICKER_MODEL', Path(__file__).parent / 'models' / 'u2netp.onnx'))
 session = None
 
 def remove_background(encoded):
