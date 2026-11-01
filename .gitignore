@@ -1,0 +1,12 @@
+bridge/node_modules/
+bridge/private/
+bridge/models/
+bridge/test-artifacts/
+bridge/__pycache__/
+bridge/.venv/
+bridge-config.js
+*.zip
+.env
+.env.*
+*-diagnostic.png
+edge-window.png

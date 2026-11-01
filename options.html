@@ -1,0 +1,11 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><title>Kết nối sticker E2EE</title>
+<style>body{font:15px system-ui;max-width:650px;margin:50px auto;padding:20px;line-height:1.6;background:#faf8ff;color:#24213a}button{padding:12px 18px;border:0;border-radius:10px;background:#7050db;color:white;cursor:pointer}pre{white-space:pre-wrap}small{color:#666}</style>
+<h1>Thử nghiệm sticker E2EE</h1>
+<pre id="result" role="status" aria-live="polite">Đang kiểm tra kết nối…</pre>
+<button id="connect">Kết nối lại</button> <button id="status">Kiểm tra kết nối</button> <button id="login">Đăng nhập Facebook</button>
+<p>Kết nối với Messenger đang đăng nhập trong Edge. Cầu nối chỉ chạy tại 127.0.0.1:17839. Cookie đăng nhập được chuyển đến chương trình cục bộ để kết nối Meta, không lưu cookie thành file.</p>
+<p>Đây là thư viện không chính thức. Kết nối sẽ tạo phiên E2EE riêng và lưu trạng thái thiết bị trên máy. Chưa xác minh gửi thành công trên tài khoản này.</p>
+<p id="session-info">Bản 0.2.5 cần cấp quyền cho facebook.com, messenger.com và tên miền con để đọc được cookie đăng nhập của tên miền gốc. Quyền chỉ dành cho www ở bản trước chưa đủ. Allow cấp quyền đọc phiên; cần trạng thái “Đã kết nối E2EE” trước khi gửi.</p>
+<p>Sau khi kết nối sẵn sàng, cầu nối cần nhận một tin nhắn mới trong cuộc trò chuyện để xác định định tuyến E2EE. Quay về thư viện, chọn sticker rồi bấm “Gửi sticker E2EE”. Thao tác đó gửi ngay, có hộp xác nhận nơi gửi.</p>
+<small>Đóng cầu nối để ngừng kết nối. Không tự gửi tin nhắn kiểm tra.</small>
+<script src="options.js"></script></html>

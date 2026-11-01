@@ -1,0 +1,11 @@
+# Third-party components
+
+- **meta-messenger.js 1.1.3** — AGPL-3.0-or-later. Unofficial Messenger transport, including E2EE StickerMessage. Source: https://github.com/yumi-team/meta-messenger.js . Native binaries are obtained by the dependency installer and are not checked into this repository.
+- **U²-Net / u2netp** — original project: https://github.com/xuebinqin/U-2-Net (Apache-2.0). ONNX weights distributed by rembg: https://github.com/danielgatis/rembg/releases/tag/v0.0.0 . Model files are downloaded locally and not redistributed in this repository.
+- **rembg** — MIT. U2netp preprocessing/postprocessing follows its BaseSession and U2netpSession implementation: https://github.com/danielgatis/rembg . This project directly invokes ONNX Runtime; it does not require installing rembg.
+- **OpenCV** — Apache-2.0; headless Python distribution: https://github.com/opencv/opencv-python .
+- **ONNX Runtime** — MIT: https://github.com/microsoft/onnxruntime .
+- **NumPy** — BSD-3-Clause: https://github.com/numpy/numpy .
+- **Pillow** — HPND: https://github.com/python-pillow/Pillow .
+
+Dependency license texts are included with the respective installed distributions. Additional transitive dependencies retain their own licenses. Messenger, Facebook, Chrome and Edge are trademarks of their respective owners; this project is not affiliated with Meta, Google or Microsoft.

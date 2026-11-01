@@ -1,0 +1,43 @@
+{
+    "manifest_version":  3,
+    "name":  "Sticker Nhà Làm",
+    "version":  "0.7.2",
+    "description":  "Thư viện sticker cá nhân cho Messenger web. Xử lý ảnh trên máy.",
+    "permissions":  [
+                        "storage"
+                    ],
+    "content_scripts":  [
+                            {
+                                "matches":  [
+                                                "https://www.messenger.com/*",
+                                                "https://messenger.com/*",
+                                                "https://www.facebook.com/*"
+                                            ],
+                                "js":  [
+                                           "image.js",
+                                           "content.js"
+                                       ],
+                                "run_at":  "document_idle"
+                            }
+                        ],
+    "host_permissions":  [
+                             "http://127.0.0.1/*"
+                         ],
+    "optional_permissions":  [
+                                 "cookies"
+                             ],
+    "optional_host_permissions":  [
+                                      "https://www.facebook.com/*",
+                                      "https://www.messenger.com/*",
+                                      "https://*.facebook.com/*",
+                                      "https://*.messenger.com/*"
+                                  ],
+    "background":  {
+                       "service_worker":  "worker.js"
+                   },
+    "options_page":  "options.html",
+    "action":  {
+                   "default_title":  "Kết nối sticker E2EE",
+                   "default_popup":  "options.html"
+               }
+}
