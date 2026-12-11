@@ -9,9 +9,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
     $target = Join-Path $root 'dist/StickerNhaLam'
     foreach ($folder in @('extension','bridge','runtime','bridge/models','source')) { New-Item -ItemType Directory -Force -Path (Join-Path $target $folder) | Out-Null }
-    foreach ($name in @('manifest.json','content.js','image.js','chat-recipient.js','worker.js','options.js','options.html')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $target 'extension') }
+    # Danh sách tệp extension lấy từ manifest + các trang HTML để không bỏ sót tệp mới (Studio, picker...).
+    node scripts/build-extension.mjs
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot assemble extension files.' }
+    Copy-Item -Path (Join-Path $root 'dist/extension/*') -Destination (Join-Path $target 'extension') -Recurse -Force
     # Deliberately no bridge-config.js or private/ data: generated on first run.
-    foreach ($name in @('server.mjs','routing.mjs','u2net.mjs','package.json','package-lock.json')) { Copy-Item -LiteralPath (Join-Path $root "bridge/$name") -Destination (Join-Path $target 'bridge') }
+    foreach ($name in @('server.mjs','routing.mjs','u2net.mjs','webp.mjs','sending.mjs','package.json','package-lock.json')) { Copy-Item -LiteralPath (Join-Path $root "bridge/$name") -Destination (Join-Path $target 'bridge') }
     Copy-Item -LiteralPath (Join-Path $root 'bridge/node_modules') -Destination (Join-Path $target 'bridge') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $root 'bridge/models/u2netp.onnx') -Destination (Join-Path $target 'bridge/models')
     Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $target 'runtime/node.exe')

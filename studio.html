@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sticker Studio</title>
+  <link rel="stylesheet" href="studio.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>Sticker Studio</strong>
+      <span class="muted">Tạo sticker Messenger · xử lý trên máy</span>
+    </div>
+    <div class="bridge-state" id="bridgeState" aria-live="polite">Đang kiểm tra bridge…</div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Khu vực">
+    <button class="tab active" role="tab" id="tab-create" aria-controls="panel-create" aria-selected="true">Tạo sticker</button>
+    <button class="tab" role="tab" id="tab-lib" aria-controls="panel-lib" aria-selected="false">Thư viện</button>
+  </nav>
+
+  <main>
+    <section id="panel-create" class="panel active" role="tabpanel" aria-labelledby="tab-create">
+      <div class="grid">
+        <section class="card">
+          <h2>Nhập ảnh / video</h2>
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Kéo thả tệp hoặc nhấn để chọn">
+            <p>Kéo thả tệp vào đây, hoặc nhấn để chọn</p>
+            <small class="muted">PNG, JPEG, WebP (tĩnh/động), GIF, video mp4/webm/mov (tuỳ trình duyệt). Nguồn ≤100 MB, clip cắt ≤10 s, tối đa 150 khung.</small>
+          </div>
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" hidden>
+          <div class="row">
+            <label class="field">Khung/giây (ảnh động/video) <input id="fps" type="number" min="8" max="30" value="12"></label>
+            <label class="field">Tốc độ <input id="speed" type="range" min="0.25" max="4" step="0.05" value="1"><span id="speedVal">1x</span></label>
+          </div>
+          <div class="row wrap">
+            <label><input type="checkbox" id="reverse"> Đảo ngược</label>
+            <label><input type="checkbox" id="pingpong"> Lặp ping-pong</label>
+            <label><input type="checkbox" id="loopAnim" checked> Lặp</label>
+          </div>
+          <div class="row">
+            <label class="field">Cắt từ khung <input id="trimStart" type="number" min="0" value="0"></label>
+            <label class="field">Đến khung <input id="trimEnd" type="number" min="0" placeholder="cuối"></label>
+          </div>
+          <div class="row wrap">
+            <button id="btnRotate" type="button">Xoay 90°</button>
+            <button id="btnFlipH" type="button">Lật ngang</button>
+            <button id="btnPrev" type="button">◀</button>
+            <span id="frameInfo" class="muted">Chưa có khung</span>
+            <button id="btnNext" type="button">▶</button>
+            <button id="btnPlay" type="button">Phát/Tạm dừng</button>
+            <button id="btnDelFrame" type="button">Xoá khung này</button>
+          </div>
+          <div class="row">
+            <label class="field">Độ trễ khung hiện tại (ms) <input id="frameDelay" type="number" min="20" max="2000" value="80"></label>
+            <button id="applyDelay" type="button">Áp dụng</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Xem trước</h2>
+          <div class="bg-switch">
+            <span class="muted">Nền xem trước:</span>
+            <label><input type="radio" name="bgmode" value="grid" checked> Caro</label>
+            <label><input type="radio" name="bgmode" value="dark"> Tối</label>
+            <label><input type="radio" name="bgmode" value="light"> Sáng</label>
+          </div>
+          <div class="preview-wrap bg-grid" id="previewWrap">
+            <canvas id="previewCanvas" width="256" height="256" aria-label="Xem trước sticker"></canvas>
+          </div>
+          <div class="row">
+            <label class="field">Zoom <input id="zoom" type="range" min="0.5" max="4" step="0.1" value="1"></label>
+            <label class="field">Xuất ra (px) <input id="outSize" type="number" min="128" max="512" value="512"></label>
+          </div>
+          <p class="muted small">Kéo để di chuyển vùng cắt (crop). Bấm "Cắt vuông tự động" để chọn vùng vuông ở giữa.</p>
+          <div class="row wrap">
+            <button id="btnAutoSquare" type="button">Cắt vuông tự động</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Chỉnh sửa & xóa nền</h2>
+          <div class="row">
+            <label class="field">Viền ngoài (px) <input id="outline" type="number" min="0" max="32" value="0"></label>
+            <label class="field">Màu viền <input id="outlineColor" type="color" value="#ffffff"></label>
+          </div>
+          <div class="row">
+            <label class="field">Độ nén WebP xuất (10–100) <input id="webpQ" type="number" min="10" max="100" value="90"></label>
+            <label><input type="checkbox" id="webpLossless"> Lossless</label>
+          </div>
+          <div class="row wrap">
+            <button id="btnBgPlain" type="button">Tách nền trơn (biên)</button>
+            <button id="btnBgAi" type="button">Tách nền AI (u2net, cần bridge+Python)</button>
+          </div>
+          <div class="grabcut-box">
+            <h3>GrabCut (ảnh đơn / khung hiện tại)</h3>
+            <p class="muted small">Vẽ hình chữ nhật chọn vùng trước (kéo trên xem trước). Giữ Shift + kéo để vẽ nét giữ, Alt/Option + kéo để vẽ nét xóa. Sau đó bấm "Chạy GrabCut".</p>
+            <div class="row wrap">
+              <button id="btnGrabStart" type="button">Bắt đầu vẽ vùng chữ nhật</button>
+              <button id="btnGrabRun" type="button">Chạy GrabCut</button>
+              <button id="btnGrabClear" type="button">Xóa nét</button>
+            </div>
+            <div class="grab-hint" id="grabHint">Chưa chọn vùng.</div>
+          </div>
+          <div class="progress-wrap" id="aiProgressWrap" hidden>
+            <label>Tiến trình AI <progress id="aiProgress" value="0" max="100"></progress> <span id="aiProgressText">0%</span></label>
+            <button id="btnAiCancel" type="button">Hủy</button>
+          </div>
+          <div class="status" id="createStatus" role="status" aria-live="polite"></div>
+        </section>
+
+        <section class="card">
+          <h2>Xuất & lưu</h2>
+          <p class="muted small">Xuất WebP qua bridge /encode (cần bridge kết nối). Sau xuất sẽ kiểm tra bằng webp-info.js.</p>
+          <div class="row">
+            <label class="field">Tên sticker <input id="stickerName" type="text" placeholder="Tên sticker"></label>
+            <label class="field">Bộ sưu tập <select id="packSelect"></select></label>
+          </div>
+          <div class="row wrap">
+            <button id="btnExportWebp" type="button">Xuất & kiểm tra WebP</button>
+            <button id="btnDownloadWebp" type="button">Tải WebP</button>
+            <button id="btnSaveLib" type="button">Lưu vào thư viện</button>
+          </div>
+          <div class="export-info" id="exportInfo"></div>
+          <hr>
+          <h3>Nhập WebP sẵn (không mã hóa lại)</h3>
+          <p class="muted small">Chỉ nhận WebP tĩnh/động ≤512×512 và ≤1,000,000 bytes.</p>
+          <input id="importWebpInput" type="file" accept="image/webp" hidden>
+          <button id="btnImportWebp" type="button">Chọn WebP để thêm vào thư viện</button>
+        </section>
+      </div>
+    </section>
+
+    <section id="panel-lib" class="panel" role="tabpanel" aria-labelledby="tab-lib" hidden>
+      <div class="card">
+        <div class="row wrap lib-toolbar">
+          <input id="libSearch" type="search" placeholder="Tìm sticker…">
+          <label class="field">Bộ <select id="libPackFilter"><option value="">Tất cả</option></select></label>
+          <button id="btnNewPack" type="button">Tạo bộ</button>
+          <button id="btnRenamePack" type="button">Đổi tên bộ</button>
+          <button id="btnDeletePack" type="button">Xoá bộ</button>
+          <button id="btnExportPack" type="button">Xuất bộ (JSON)</button>
+          <button id="btnExportAll" type="button">Xuất toàn bộ (JSON)</button>
+          <button id="btnImportJson" type="button">Nhập JSON</button>
+          <input id="libImportFile" type="file" accept=".json,application/json" hidden>
+          <button id="btnBackup" type="button">Sao lưu (tải JSON)</button>
+          <button id="btnRestore" type="button">Khôi phục (từ JSON)</button>
+        </div>
+        <div class="storage-info" id="storageInfo"></div>
+        <div class="lib-grid" id="libGrid" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="library.js"></script>
+  <script src="image.js"></script>
+  <script src="chat-recipient.js"></script>
+  <script src="webp-info.js"></script>
+  <script src="studio-frames.js"></script>
+  <script src="studio.js"></script>
+</body>
+</html>

@@ -5,12 +5,12 @@ const fs=require('node:fs');
 function harness({permission=true,messengerOnly=false,loggedOut=false,ready=false,currentUrl='https://www.messenger.com/e2ee/t/123'}={}){
  let listener,connects=0,sends=0,selectedPlatform=null,state={phase:ready?'ready':'disconnected',ready};
  const context={importScripts(){},STICKER_BRIDGE_KEY:'test-only',AbortSignal,URL,Date,
-  chrome:{tabs:{get:async()=>({url:currentUrl})},permissions:{contains:async()=>permission},cookies:{getAll:async({url,domain})=>loggedOut||(messengerOnly&&(url||domain).includes('facebook.com'))?[]:[{name:'c_user',value:'test-user'},{name:'xs',value:'test-session'}]},
+  chrome:{tabs:{get:async()=>({url:currentUrl}),create:async(opts)=>{if(!context.__opens)context.__opens=[];context.__opens.push(opts);return {id:99};}},permissions:{contains:async()=>permission},cookies:{getAll:async({url,domain})=>loggedOut||(messengerOnly&&(url||domain).includes('facebook.com'))?[]:[{name:'c_user',value:'test-user'},{name:'xs',value:'test-session'}]},
    runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
   fetch:async(url,options)=>{if(url.endsWith('/sticker')){sends++;if(!state.ready)return {ok:false,json:async()=>({error:'E2EE is not ready. Connect first.'})};}if(url.endsWith('/connect')){connects++;selectedPlatform=JSON.parse(options.body).platform;state={phase:'connecting',ready:false};}return {ok:true,json:async()=>({...state})};}
  };
  vm.runInNewContext(fs.readFileSync(__dirname+'/worker.js','utf8'),context);
- return {send:(type,sender={id:'test',url:'chrome-extension://test/options.html',tab:{id:1}},payload={})=>new Promise(resolve=>listener({type,...payload},sender,resolve)),count:()=>connects,sends:()=>sends,platform:()=>selectedPlatform};
+ return {send:(type,sender={id:'test',url:'chrome-extension://test/options.html',tab:{id:1}},payload={})=>new Promise(resolve=>listener({type,...payload},sender,resolve)),count:()=>connects,sends:()=>sends,platform:()=>selectedPlatform,opens:()=>context.__opens||[]};
 }
 test('connect button works from options opened in a browser tab',async()=>{
  const h=harness();const result=await h.send('bridge-connect');assert.equal(result.ok,true);assert.equal(result.data.phase,'connecting');assert.equal(h.count(),1);
@@ -67,4 +67,12 @@ test('bridge-call is reserved for extension pages and an allowlist of paths',asy
  assert.equal((await h.send('bridge-call',{id:'test',url:'https://www.facebook.com/',tab:{id:1}},{path:'/encode',method:'POST',body:{}})).ok,false);
  assert.equal((await h.send('bridge-call',undefined,{path:'/connect',method:'POST',body:{}})).ok,false);
  assert.equal((await h.send('bridge-call',undefined,{path:'/encode',method:'POST',body:{}})).ok,true);
+});
+test('open-studio creates a new tab to studio.html',async()=>{
+ const h=harness();
+ const result=await h.send('open-studio',{id:'test',url:'chrome-extension://test/options.html'});
+ assert.equal(result.ok,true);
+ assert.equal(result.data.opened,true);
+ assert.equal(h.opens().length,1);
+ assert.match(h.opens()[0].url,/studio.html$/);
 });

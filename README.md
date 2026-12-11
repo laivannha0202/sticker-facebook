@@ -4,6 +4,28 @@ Extension Chrome/Edge cho Messenger web: thư viện sticker cá nhân, gửi st
 
 Đây là bản thử nghiệm dành cho **Windows**, dùng giao thức Messenger không chính thức qua [meta-messenger.js](https://github.com/yumi-team/meta-messenger.js). Đã thử gửi sticker trong chat cá nhân; chưa bảo đảm hoạt động với mọi tài khoản, nhóm chat hoặc bản cập nhật Messenger.
 
+## Trạng thái kiểm thử (0.9.0) — đọc trước khi dùng
+
+| Hạng mục | Trạng thái |
+| --- | --- |
+| Thư viện v2 (bộ sticker, yêu thích, gần đây, sao lưu/khôi phục, chuyển từ bản cũ) | Có test tự động, PASS |
+| Mã hóa WebP tĩnh/động có trong suốt (`/encode`), kiểm tra cấu trúc WebP | Có test tự động và chạy thật qua cầu nối, PASS |
+| Sticker Studio (ảnh, GIF, video → WebP; viền, tốc độ, đảo, cắt, tách nền trơn) | Đã chạy thật trên Edge với cầu nối thật, PASS. Tách nền AI/GrabCut **chưa kiểm thử** (máy phát triển chưa có Python venv) |
+| Sticker Picker trong chat (nút cạnh ô nhập, popup 4 cột, tab, tìm kiếm, sáng/tối) | Chạy trên **trang DOM giả lập**, không phải Facebook thật. Chưa xác nhận trên Facebook/Messenger thật |
+| Chống gửi nhầm/trùng (requestId, cùng người+ảnh trong 8 giây, một lần gửi tại một thời điểm) | Có test tự động |
+| Gửi sticker tĩnh thật, hiển thị là sticker gốc, trên điện thoại | **CHƯA kiểm thử** — cần tài khoản và xác nhận của bạn (xem dưới) |
+| Animated WebP / GIF / video gửi thật | **CHƯA kiểm thử gửi thật**; việc tạo tệp đã được kiểm tra |
+| E2EE nhóm, facebook.com/messages, cửa sổ chat nổi, nhiều cửa sổ | Đã viết mã; **chưa kiểm thử trên Facebook thật**. Chat nhóm là thử nghiệm |
+
+Không mục nào ở trạng thái "chưa kiểm thử" nên được coi là hoạt động. Native binding chạy hoặc API không báo lỗi **không** chứng minh sticker hiển thị đúng.
+
+### Kiểm thử gửi thật (cần bạn)
+
+1. Chạy `install.bat`, `start.bat`, nạp extension, kết nối ở trang cài đặt.
+2. Ở trang cài đặt, mục **Kiểm thử gửi sticker thật**: tick cho phép dùng tài khoản đang kết nối, chọn người nhận (ưu tiên chính bạn nếu tìm được), chọn sticker tĩnh WebP/PNG nền trong suốt (hoặc sticker thử tự tạo), bấm **Xem trước**.
+3. Đối chiếu tài khoản, người nhận, ảnh, rồi tick xác nhận và bấm **Gửi**. Mã xác nhận dùng một lần, hết hạn sau 2 phút.
+4. Mở chat trên trình duyệt và điện thoại, trả lời các câu hỏi (có trong lịch sử, là sticker gốc, nền trong suốt). Kết quả ghi vào `bridge/private/live-test-log.json`.
+
 ## Cài đặt
 
 ### Bản portable Windows x64
@@ -14,7 +36,9 @@ Gói ZIP portable gồm extension, StickerNhaLam.exe và runtime/model đi kèm.
 
 ### Cài từ mã nguồn
 
-Cần **Node.js 22.12 trở lên**, **Python 3.11** cùng Windows Python Launcher (`py`), Edge hoặc Chrome.
+Cần **Node.js 22.12 trở lên**, Edge hoặc Chrome. **Python 3.11** (lệnh `py`) chỉ cần cho tách nền AI/GrabCut.
+
+Cách nhanh: chạy `install.bat`, rồi `start.bat`; `build.bat` chạy kiểm thử và đóng gói extension vào `dist/`.
 
 1. Tải mã nguồn bằng **Code → Download ZIP**, giải nén; hoặc clone repo.
 2. Mở PowerShell trong thư mục đã giải nén và chạy:
@@ -88,3 +112,13 @@ Các lệnh trên không gửi tin nhắn thật. Các script `bridge/check-*.cj
 ## Giấy phép
 
 [AGPL-3.0-or-later](LICENSE). Phụ thuộc và model có giấy phép riêng; xem [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Sticker Studio
+
+Mở từ trang cài đặt hoặc nút **+** trong bảng sticker (`studio.html`). Tạo sticker từ ảnh, GIF, WebP động và video; cắt/zoom, đổi kích thước 128–512 px, viền, tốc độ, đảo chiều, cắt đầu/cuối, tách nền trơn (AI/GrabCut qua cầu nối khi có Python). Xuất WebP tĩnh/động ≤ 1 MB, giữ nền trong suốt. Tab **Thư viện** quản lý sticker và bộ sticker, nhập/xuất JSON, sao lưu/khôi phục; không cần cầu nối để dùng phần thư viện.
+
+## Giới hạn và bảo mật
+
+- Gửi sticker chỉ xảy ra khi bạn bấm; không gửi hàng loạt, không tự thử lại. Cầu nối từ chối yêu cầu trùng.
+- Không vượt checkpoint hoặc cơ chế bảo mật của Facebook; nếu Meta yêu cầu xác minh, hãy làm trong Facebook.
+- Studio tham khảo ý tưởng tính năng từ một công cụ khác nhưng không sao chép mã; dự án không chứa thành phần Zalo.

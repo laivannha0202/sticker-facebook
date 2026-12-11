@@ -14,9 +14,10 @@
                                                 "https://www.facebook.com/*"
                                             ],
                                 "js":  [
-                                           "image.js",
                                            "chat-recipient.js",
                                            "library.js",
+                                           "picker-logic.js",
+                                           "picker-ui.js",
                                            "content.js"
                                        ],
                                 "run_at":  "document_idle"

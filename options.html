@@ -1,6 +1,7 @@
 <!doctype html><html lang="vi"><meta charset="utf-8"><title>Kết nối sticker E2EE</title>
 <style>body{font:15px system-ui;max-width:650px;margin:50px auto;padding:20px;line-height:1.6;background:#faf8ff;color:#24213a}button{padding:12px 18px;border:0;border-radius:10px;background:#7050db;color:white;cursor:pointer}pre{white-space:pre-wrap}small{color:#666}</style>
-<h1>Thử nghiệm sticker E2EE</h1>
+<h1>Sticker Nhà Làm</h1>
+<p><a href="studio.html" target="_blank">Mở Sticker Studio (tạo và quản lý sticker)</a></p>
 <pre id="result" role="status" aria-live="polite">Đang kiểm tra kết nối…</pre>
 <button id="connect">Kết nối lại</button> <button id="status">Kiểm tra kết nối</button> <button id="login">Đăng nhập Facebook</button>
 <p>Kết nối với Messenger đang đăng nhập trong Edge. Cầu nối chỉ chạy tại 127.0.0.1:17839. Cookie đăng nhập được chuyển đến chương trình cục bộ để kết nối Meta, không lưu cookie thành file.</p>
@@ -8,4 +9,26 @@
 <p id="session-info">Bản 0.2.5 cần cấp quyền cho facebook.com, messenger.com và tên miền con để đọc được cookie đăng nhập của tên miền gốc. Quyền chỉ dành cho www ở bản trước chưa đủ. Allow cấp quyền đọc phiên; cần trạng thái “Đã kết nối E2EE” trước khi gửi.</p>
 <p>Sau khi kết nối sẵn sàng, cầu nối cần nhận một tin nhắn mới trong cuộc trò chuyện để xác định định tuyến E2EE. Quay về thư viện, chọn sticker rồi bấm “Gửi sticker E2EE”. Thao tác đó gửi ngay, có hộp xác nhận nơi gửi.</p>
 <small>Đóng cầu nối để ngừng kết nối. Không tự gửi tin nhắn kiểm tra.</small>
-<script src="options.js"></script></html>
+<hr>
+<h2>Kiểm thử gửi sticker thật (cần bạn xác nhận)</h2>
+<p><small>Chỉ gửi đúng một sticker, đúng một lần, sau khi bạn đối chiếu tài khoản, người nhận và ảnh rồi bấm xác nhận. Kết quả "đã hiện trong lịch sử / là sticker gốc" do chính bạn quan sát và ghi lại; API không báo lỗi chưa được tính là thành công.</small></p>
+<div id="lt-step1"><p id="lt-account">Chưa kiểm tra tài khoản.</p>
+<label><input type="checkbox" id="lt-allow"> Tôi cho phép dùng tài khoản trên để gửi một sticker thử.</label></div>
+<fieldset id="lt-step2" disabled><legend>Người nhận thử</legend>
+<button id="lt-self">Gửi cho chính tôi (nếu Messenger hỗ trợ)</button>
+<p><input id="lt-query" placeholder="Hoặc nhập tên/ID Facebook người nhận thử" maxlength="100" style="width:70%"> <button id="lt-search">Tìm</button></p>
+<select id="lt-recipients" size="4" style="width:100%" aria-label="Kết quả tìm người nhận"></select></fieldset>
+<fieldset id="lt-step3" disabled><legend>Sticker thử</legend>
+<select id="lt-sticker" aria-label="Chọn sticker thử"></select>
+<p><small>Nên chọn một sticker WebP/PNG tĩnh có nền trong suốt. Nếu thư viện trống, dùng sticker thử tự tạo bên dưới.</small></p>
+<button id="lt-builtin">Dùng sticker thử tự tạo (nền trong suốt)</button>
+<p><button id="lt-prepare">Xem trước (chưa gửi)</button></p></fieldset>
+<div id="lt-review" hidden><h3>Đối chiếu trước khi gửi</h3><table id="lt-table"></table>
+<div id="lt-image-box" style="display:inline-block;padding:10px;background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/16px 16px"><img id="lt-image" alt="Sticker sẽ gửi" width="160" height="160"></div>
+<p><label><input type="checkbox" id="lt-confirm"> Tôi đã kiểm tra tài khoản, người nhận và sticker. Gửi đúng một lần.</label></p>
+<button id="lt-send" disabled>Gửi sticker thử</button></div>
+<div id="lt-verify" hidden><h3>Bạn quan sát được gì?</h3>
+<p id="lt-sent-info"></p>
+<div id="lt-questions"></div><button id="lt-record">Ghi kết quả</button></div>
+<pre id="lt-status" role="status" aria-live="polite"></pre>
+<script src="library.js"></script><script src="options.js"></script><script src="live-test.js"></script></html>

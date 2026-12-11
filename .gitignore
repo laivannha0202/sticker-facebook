@@ -13,3 +13,4 @@ build/
 *.spec
 *-diagnostic.png
 edge-window.png
+commit.sh

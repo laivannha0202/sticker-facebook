@@ -47,6 +47,7 @@ chrome.runtime.onInstalled.addListener(()=>ensureConnected().catch(()=>{}));
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
   const action=async()=>{
+    if(msg.type==='open-studio'){await chrome.tabs.create({url:chrome.runtime.getURL('studio.html')});return {opened:true};}
     if(msg.type==='bridge-settings'){await chrome.runtime.openOptionsPage();return {opened:true};}
     if(msg.type==='bridge-status')return bridge('/status');
     if(msg.type==='remove-background')return bridge('/remove-background','POST',{image:msg.image,method:msg.method,rect:msg.rect,strokes:msg.strokes});
