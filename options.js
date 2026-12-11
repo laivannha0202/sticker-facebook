@@ -1,10 +1,12 @@
 const result=document.querySelector('#result');
 const ORIGINS=['https://*.facebook.com/*','https://*.messenger.com/*'];
 const call=type=>chrome.runtime.sendMessage({type}).then(r=>{if(!r?.ok){const e=Error(r?.error||'Extension không phản hồi.');e.code=r?.code;throw e;}return r.data;});
+const LAYER_LABELS={meta:'Đăng nhập Meta',lightspeed:'Đồng bộ Lightspeed',e2ee:'E2EE',route:'Route người nhận',send:'Khả năng gửi'};
+const layerLines=state=>{const L=state.connectivity?.layers;return L?'\n'+Object.entries(LAYER_LABELS).filter(([k])=>L[k]).map(([k,t])=>'• '+t+': '+L[k].state+' ('+L[k].code+')').join('\n'):'';};
 function show(state){
   const f=state.failure;
-  if(state.ready)result.textContent='Đã kết nối E2EE (fullyReady) — có thể thử gửi sticker.';
-  else if(state.phase==='connecting')result.textContent='Đang kết nối… giai đoạn: '+(state.stage||'?');
+  if(state.ready)result.textContent='Điều kiện gửi đã đủ (hộp thư Lightspeed đã đồng bộ và E2EE đã kết nối). Đây CHƯA phải bằng chứng sticker đến nơi; chỉ lần gửi bạn xác nhận đã thấy mới là bằng chứng.'+layerLines(state);
+  else if(state.phase==='connecting')result.textContent='Đang kết nối… giai đoạn: '+(state.stage||'?')+(state.connectivity?.blockedBy?' · chặn gửi: '+state.connectivity.blockedBy:'')+layerLines(state);
   else if(f)result.textContent='Thất bại ['+f.code+'] giai đoạn '+f.stageLabel+'\n'+f.message+'\n'+f.hint;
   else result.textContent=({'permission-required':'Cần cấp quyền: bấm Kết nối.','login-required':'Chưa thấy phiên đăng nhập Facebook.',disconnected:'Chưa kết nối.'})[state.phase]||state.phase;
 }

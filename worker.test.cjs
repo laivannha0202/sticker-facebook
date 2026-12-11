@@ -2,11 +2,11 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
-function harness({staleBridge=false,permission=true,messengerOnly=false,loggedOut=false,ready=false,currentUrl='https://www.messenger.com/e2ee/t/123'}={}){
- let listener,connects=0,sends=0,selectedPlatform=null,state={phase:ready?'ready':'disconnected',ready,bridge:staleBridge?undefined:{version:'0.9.4',pid:1}};
+function harness({staleBridge=false,permission=true,messengerOnly=false,loggedOut=false,ready=false,nativeProblem=null,currentUrl='https://www.messenger.com/e2ee/t/123'}={}){
+ let listener,connects=0,sends=0,selectedPlatform=null,state={phase:ready?'ready':'disconnected',ready,bridge:staleBridge?undefined:{version:'0.9.5',pid:1,nativeProblem}};
  const context={importScripts(){},STICKER_BRIDGE_KEY:'test-only',AbortSignal,URL,Date,
   chrome:{tabs:{get:async()=>({url:currentUrl}),create:async(opts)=>{if(!context.__opens)context.__opens=[];context.__opens.push(opts);return {id:99};}},permissions:{contains:async()=>permission},cookies:{getAll:async({url,domain})=>loggedOut||(messengerOnly&&(url||domain).includes('facebook.com'))?[]:[{name:'c_user',value:'test-user'},{name:'xs',value:'test-session'}]},
-   runtime:{id:'test',getManifest:()=>({version:'0.9.4'}),getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
+   runtime:{id:'test',getManifest:()=>({version:'0.9.5'}),getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
   fetch:async(url,options)=>{if(url.endsWith('/sticker')){sends++;if(!state.ready)return {ok:false,json:async()=>({error:'E2EE is not ready. Connect first.'})};return {ok:true,json:async()=>({requestId:'req-00000001',stage:'submitted',messageId:'m'})};}if(url.endsWith('/connect')){connects++;selectedPlatform=JSON.parse(options.body).platform;state={phase:'connecting',ready:false};}return {ok:true,json:async()=>({...state})};}
  };
  vm.runInNewContext(fs.readFileSync(__dirname+'/worker.js','utf8'),context);
@@ -79,8 +79,8 @@ test('open-studio creates a new tab to studio.html',async()=>{
 function sendHarness(handler){
  let listener,calls=[];
  const context={importScripts(){},STICKER_BRIDGE_KEY:'k',AbortSignal,URL,Date,setTimeout:(fn)=>setTimeout(fn,0),
-  chrome:{tabs:{get:async()=>({url:'https://www.messenger.com/e2ee/t/123'})},permissions:{contains:async()=>true},runtime:{id:'test',getManifest:()=>({version:'0.9.4'}),getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
-  fetch:async(url)=>{calls.push(url);if(url.endsWith('/status'))return {ok:true,status:200,json:async()=>({bridge:{version:'0.9.4',pid:1}})};const r=handler(url,calls.length);if(r instanceof Error)throw r;return {ok:r.status===undefined||r.status<400,status:r.status||200,json:async()=>r.body};}};
+  chrome:{tabs:{get:async()=>({url:'https://www.messenger.com/e2ee/t/123'})},permissions:{contains:async()=>true},runtime:{id:'test',getManifest:()=>({version:'0.9.5'}),getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
+  fetch:async(url)=>{calls.push(url);if(url.endsWith('/status'))return {ok:true,status:200,json:async()=>({bridge:{version:'0.9.5',pid:1}})};const r=handler(url,calls.length);if(r instanceof Error)throw r;return {ok:r.status===undefined||r.status<400,status:r.status||200,json:async()=>r.body};}};
  vm.runInNewContext(fs.readFileSync(__dirname+'/worker.js','utf8'),context);
  return {calls,send:()=>new Promise(resolve=>listener({type:'bridge-sticker',threadId:'123',recipientId:'10001',webp:'x',requestId:'req-00000001'},{id:'test',tab:{id:1,url:'https://www.messenger.com/e2ee/t/123'}},resolve))};
 }
@@ -108,4 +108,10 @@ test('stale bridge (no version) blocks sending before any send request reaches i
  const h=harness({ready:true,staleBridge:true});
  const result=await h.send('bridge-sticker',{id:'test',tab:{id:1,url:'https://www.messenger.com/e2ee/t/123'}},{threadId:'123',recipientId:'10001',webp:'unused'});
  assert.equal(result.ok,false);assert.equal(result.code,'BRIDGE_STALE');assert.equal(h.sends(),0);
+});
+
+test('incompatible native DLL (cannot report Lightspeed sync) blocks sending before any send request',async()=>{
+ const h=harness({ready:true,nativeProblem:'messagix.dll không có MxBuildInfo'});
+ const result=await h.send('bridge-sticker',{id:'test',tab:{id:1,url:'https://www.messenger.com/e2ee/t/123'}},{threadId:'123',recipientId:'10001',webp:'unused'});
+ assert.equal(result.ok,false);assert.equal(result.code,'NATIVE_INCOMPATIBLE');assert.equal(h.sends(),0);
 });

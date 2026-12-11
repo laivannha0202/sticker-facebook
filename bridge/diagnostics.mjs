@@ -8,6 +8,7 @@ export const STAGES={
   'client-init':'Khởi tạo client native',
   login:'Đăng nhập Meta (HTTP)',
   socket:'Kết nối socket Meta',
+  lightspeed:'Đồng bộ hộp thư Lightspeed (database 1)',
   e2ee:'Kết nối E2EE',
   send:'Gửi sticker (native E2EE)',
   runtime:'Đang chạy',
@@ -54,6 +55,10 @@ export function classify(stage,message=''){
   const m=message.toLowerCase();
   const has=re=>re.test(m);
   if(has(/checkpoint|confirm your identity|verify|xác minh|two.?factor|2fa|security check|login_approval|suspended|disabled/))return {code:'META_CHECKPOINT',hint:'Meta yêu cầu xác minh. Mở facebook.com, hoàn tất xác minh thủ công rồi thử lại. Không có cách vượt qua bước này.'};
+  if(stage==='lightspeed'||has(/lightspeed|database sync|ensure db 1 is synced|sync database through socket/)){
+    const timedOut=/timeout|timed out|deadline exceeded|chưa đồng bộ/.test(m);
+    return {code:timedOut?'LIGHTSPEED_SYNC_TIMEOUT':'LIGHTSPEED_SYNC_FAILED',hint:timedOut?'Meta không trả lời yêu cầu đồng bộ hộp thư (Lightspeed database 1) trong thời gian chờ nên hộp thư chưa được xác minh và cầu nối chặn gửi. Đây không phải lỗi mạng cục bộ đã được chứng minh. Xem README mục Đồng bộ Lightspeed; có thể thử kết nối lại một lần.':'Đồng bộ Lightspeed database 1 thất bại nên hộp thư chưa được xác minh; cầu nối chặn gửi. Xem log đã lọc.'};
+  }
   if(has(/icdc/)&&has(/\b404\b/))return {code:'E2EE_ICDC_ENDPOINT_REMOVED',hint:'Meta đã gỡ endpoint fb_icdc_fetch (03/12/2026); messagix.dll bản 1.1.3 đã lỗi thời. Cần messagix.dll đã vá (xem README, mục Thư viện native).'};
   if(has(/native library not found|cannot open shared object|loadlibrary|dlopen|%1 is not a valid|invalid elf/))return {code:'NATIVE_LOAD_FAILED',hint:'Không nạp được messagix.dll. Cài lại thư viện native.'};
   if(has(/not connected|handle/)&&stage!=='login')return {code:'NATIVE_HANDLE_LOST',hint:'Client native đã đóng. Kết nối lại.'};

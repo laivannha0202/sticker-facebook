@@ -23,7 +23,64 @@ Extension Chrome/Edge cho Messenger web: thư viện sticker cá nhân, gửi st
 
 Không mục nào ở trạng thái "chưa kiểm thử" nên được coi là hoạt động. Native binding chạy hoặc API không báo lỗi **không** chứng minh sticker hiển thị đúng.
 
-## Kết nối Meta (0.9.1)
+## Đồng bộ Lightspeed, trạng thái từng lớp và native transport (0.9.5)
+
+**Lỗi:** `Failed to sync database through socket ... (databaseID=1): timeout waiting for response`, kèm bridge báo "sẵn sàng" và mọi lần gửi native (37c20f1a, 8918a5a1, 1873cd57, cec21582) không nhận được ack.
+
+**Bằng chứng đã kiểm chứng bằng đọc mã (chưa chạy với Meta):**
+
+| Điều cần kiểm | Kết quả (mautrix/meta `c3dd3dd`, bản đang dùng đến 0.9.4) |
+|---|---|
+| Database ID 1 | `SyncManager.store[1] = {SyncChannel: MailBox}`: hộp thư chính. |
+| Lỗi đồng bộ có bị bỏ qua? | **Có.** `syncSocketData` chỉ ghi log `Failed to sync database through socket`; `EnsureSyncedSocket` luôn `return nil`; `handleReadyEvent` vẫn phát `Event_Ready`; wrapper phát `ready`; meta-messenger.js phát `fullyReady` khi `ready` + `e2eeConnected`; bridge 0.9.4 đặt `ready=true`. Vậy `fullyReady` **không** nghĩa là hộp thư đã đồng bộ. |
+| Thứ tự sự kiện | `connect()` của meta-messenger.js gọi `connectE2EE()` ngay sau `native.connect()`, song song với đồng bộ. `ready` (socket) và `e2eeConnected` đến độc lập; `fullyReady` chỉ ghép hai sự kiện đó. |
+| Lỗi đã được upstream sửa | `56f0d49` (12/03/2026) "bubble up database 1 sync errors" — **sau** commit đang ghim; `472a7f0` (05/11/2026) tăng timeout lightspeed 20 s → 60 s và dùng sync GraphQL khi trang không có dữ liệu db 1; [#436](https://github.com/mautrix/meta/issues/436) (20/10/2026) mô tả đúng triệu chứng này (`timeout waiting for database sync response`, vòng lặp 5 phút) khi trang messages không trả dữ liệu db 1. |
+| Transport | `598da1d` (16/07/2026) "switch from mqtt to dgw for main socket". `c3dd3dd` còn dùng MQTT. Đây là **nghi vấn mạnh nhất, chưa chứng minh** cho timeout của bạn: tôi không thể quan sát phía Meta. |
+
+**Sửa (0.9.5):**
+
+- DLL mới dựng từ mautrix/meta **`98a15d2517e5`** (10/12/2026; đã gồm sửa ICDC #718 nên bỏ bản vá cũ, socket DGW, lỗi db 1 được báo lên) + wrapper yumi-team `df5ec17a` + `scripts/native/wrapper-dgw.patch` (chuyển sự kiện `ConnectedEvent` → `ready` chỉ khi đồng bộ db 1 thành công; `TransientDisconnectEvent` → `error` mang tiền tố `LIGHTSPEED_SYNC_FAILED:` / `META_SOCKET_TRANSIENT:`; upload Mercury chuyển sang `GetHTTP()`; 3 hàm store rỗng cho whatsmeow `2e604102efac`). Export mới `MxBuildInfo` cho bridge biết bản dựng. ABI Koffi/JS giữ nguyên: mọi hàm `Mx*` mà `meta-messenger.js 1.1.3` dùng đều có (đã kiểm tra bằng Koffi).
+- Bridge (`bridge/connectivity.mjs`) theo dõi từng lớp bằng bằng chứng riêng: `BRIDGE_READY` → `META_LOGIN_OK` → `LIGHTSPEED_SYNC_PENDING|SYNCED|TIMEOUT|FAILED` → `E2EE_CONNECTED` → `ROUTE_UNVERIFIED` → khả năng gửi (`SEND_CAPABILITY_UNVERIFIED` cho tới khi có lần gửi do bạn xác nhận) → giao hàng (`SEND_ACK_TIMEOUT`, `SEND_UNKNOWN`, `SEND_VERIFIED`). `ready` chỉ true khi Lightspeed đã đồng bộ **và** E2EE đã kết nối **và** DLL tự khai báo đủ khả năng (`NATIVE_INCOMPATIBLE` nếu không). `deliver()` chặn gửi nếu điều kiện mất đi (409 `LIGHTSPEED_SYNC_*`), không bao giờ bỏ qua lỗi đồng bộ để ép gửi. Sau 90 s chưa đồng bộ: lỗi `LIGHTSPEED_SYNC_TIMEOUT/FAILED` ở giai đoạn riêng (không còn bị gộp thành "lỗi mạng/tường lửa").
+- DLL cũ (0.9.4, MQTT) giữ ở `bridge/native/messagix-0.9.4-mqtt-icdc.dll` để quay lại; bridge từ chối DLL không có `MxBuildInfo`. `start.bat` dừng bridge cũ (khi không đang gửi) **trước** rồi mới thay DLL.
+- Picker: `requestId` được lưu trước khi gửi (`chrome.storage.local.pendingSend`), theo dõi bằng `/send-status`, mở lại Picker khôi phục trạng thái; `SEND_PENDING`/`SEND_UNKNOWN`/timeout là cảnh báo vàng chứ không phải thất bại; chặn gửi trùng (đang chạy: chặn mọi sticker; chưa rõ: chặn cùng sticker + cùng người).
+- `scripts/audit-send-jobs.mjs`: báo cáo chỉ đọc các lần gửi cũ. Kết quả trên máy này: 3 job (8918a5a1, 1873cd57 → chính tài khoản; cec21582 → người khác `…092`), cả ba kết thúc sau ~76–77 s = ack timeout 75 s của whatsmeow, không có ack, không `verified`, không route nào từng thấy trong cuộc trò chuyện E2EE. Job `37c20f1a` **không có trong kho** (đến từ bridge cũ trước 0.9.2): không kết luận gì. 8918a5a1 từng bị ghi `failed` (`META_TIMEOUT`); từ 0.9.5 được phân loại lại `unknown` và giữ khóa chống trùng. Việc cec21582 cũng timeout với người nhận khác cho thấy "gửi cho chính mình" không phải nguyên nhân duy nhất.
+
+**Chưa chứng minh / giới hạn:**
+
+- Chưa chạy DLL mới với tài khoản thật; chưa biết db 1 có đồng bộ được không; chưa có sticker native nào được xác nhận hiển thị. `npm test` PASS, checksum đúng và `fullyReady` **không** phải bằng chứng đó.
+- Nghi vấn thứ hai cho ack timeout (chưa chứng minh): whatsmeow `7ae702b1` (02/2026) thiếu `df33a485` (15/10/2026, "invalidate device caches on DM participant hash mismatch") và các thay đổi `sendfb` sau đó; DLL mới dùng `2e604102efac` (08/12/2026).
+- Không có bằng chứng liên quan tường lửa/Defender/VPN nên không yêu cầu tắt.
+- v26.11 (`16f0987`, 16/11/2026) có DGW nhưng **chưa** có sửa ICDC (#718 merge 04/12/2026), nên không dùng bản phát hành này; dùng commit `98a15d2517e5` (trên `main`, chưa phải bản phát hành). Nếu DLL mới không đồng bộ được db 1 hoặc không có ack: ghi **BLOCKED** kèm log đã lọc (popup → Xem log); không tự thử lại. Nếu không gửi được sticker native bằng cơ chế này, tùy chọn còn lại là gửi ảnh/GIF qua giao diện Messenger chính thức khi bạn đồng ý; ảnh đính kèm **không** phải sticker native và sẽ không được gắn nhãn như vậy.
+
+**Bảng so sánh nguồn (đã đọc mã/commit/issue thật, 11/12/2026):**
+
+| Nguồn | Tình trạng | Dùng cho |
+|---|---|---|
+| mautrix/meta | bảo trì hằng ngày; v26.11 (16/11); `main` có DGW, db 1 báo lỗi, ICDC | **Nguồn native của 0.9.5** (`98a15d2`). Giấy phép AGPL-3.0. |
+| yumi-team/meta-messenger.js | archive từ 03/2026; wrapper Go + binding JS 1.1.3 | Giữ binding JS 1.1.3 (API/ABI không đổi); wrapper Go ghim `df5ec17a` + patch. Issue #22 (audio báo gửi nhưng người nhận không thấy) cho thấy "binding báo OK" ≠ đã giao. |
+| aiko-chan-ai/meta-messenger.js | archive từ 02/2026 (nguồn gốc yumi) | Không dùng. |
+| tulir/whatsmeow | bảo trì; `sendfb` còn thay đổi 12/2026 | Nhúng vào DLL ở `2e604102efac` (MPL-2.0). |
+| HerokeyVN/FB-Messenger-E2EE | bảo trì (05/12/2026), TypeScript thuần | Chưa thử; cần luồng đăng nhập riêng, không có xác nhận sticker native → không thay thế mù quáng. |
+| Nghia9211/messenger-custom-stickers | bảo trì (01/11/2026) | Dự án gốc của repo này; không phải thư viện transport. |
+
+**Quy trình kiểm thử đối chứng (không tự gửi, không retry, không gửi hàng loạt):**
+
+| Bước | Ai | Nội dung | Trạng thái |
+|---|---|---|---|
+| A | Bạn | Gửi tin thường bằng giao diện Messenger/Facebook chính thức | chờ bạn |
+| B | Tự động | Popup: dòng "Đồng bộ hộp thư" phải `LIGHTSPEED_SYNCED` (log `lightspeed-synced`) | chờ chạy DLL mới |
+| C | Tự động | Popup: Meta `META_LOGIN_OK`, E2EE `E2EE_CONNECTED` | chờ chạy DLL mới |
+| D | Có sẵn | Sticker WebP tĩnh nhỏ nền trong suốt (Studio → xuất WebP tĩnh) | chờ bạn chọn |
+| E | Bạn | Chọn người nhận khác đã đồng ý (không phải chính mình) | chờ bạn |
+| F | Bạn | Xác nhận gửi **một** sticker (Cài đặt & thử gửi → Chuẩn bị → Gửi) | chờ bạn |
+| G | Tự động + bạn | Job `submitted`/ack, rồi bạn xác nhận đã thấy sticker | chờ bạn |
+| H | Bạn | Chỉ sau G thành công mới thử sticker động | chưa làm |
+| I | Bạn | Gửi trực tiếp từ Sticker Picker | chưa làm |
+| J | Bạn | Xem trên điện thoại | chưa làm |
+
+Nếu một bước thất bại, các bước sau không chạy; ghi lại mã lớp (ví dụ `LIGHTSPEED_SYNC_TIMEOUT`) thay vì thử lại.
+
+## Kết nối Meta (0.9.1; phần native bên dưới là lịch sử, đã thay bằng DLL 0.9.5 ở trên — bản vá ICDC riêng không còn cần)
 
 **Nguyên nhân gốc lỗi "Kết nối Meta không thành công":** extension, cầu nối, khóa ghép cặp, Node, `messagix.dll` và đăng nhập Meta đều hoạt động; lỗi nằm ở bước **đăng ký thiết bị E2EE**: `failed to fetch ICDC metadata: unexpected status code 404`. Meta đã gỡ endpoint `/v2/fb_icdc_fetch` khoảng 23:30 UTC ngày 03/12/2026 ([mautrix/meta#743](https://github.com/mautrix/meta/issues/743)); `messagix.dll` đi kèm meta-messenger.js 1.1.3 (dựng từ mautrix/meta ngày 30/01/2026, cách bản mới 766 commit) vẫn gọi endpoint đó. Thông báo cũ gộp mọi lỗi thành một câu nên không phân biệt được.
 

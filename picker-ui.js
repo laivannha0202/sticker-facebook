@@ -61,6 +61,8 @@ button:focus-visible{outline:2px solid #0866ff;outline-offset:1px}
 .dark .status[data-tone=ok]{color:#4c9bff}
 .status[data-tone=error]{color:#e41e3f}
 .dark .status[data-tone=error]{color:#ff6b6b}
+.status[data-tone=warn]{color:#b26a00}
+.dark .status[data-tone=warn]{color:#f0b429}
 `;
 
   function h(tag,props){
@@ -298,7 +300,9 @@ button:focus-visible{outline:2px solid #0866ff;outline-offset:1px}
     function renderBanner(b){
       if(!b||b.ready){ banner.hidden=true; return; }
       banner.hidden=false;
-      bannerText.textContent=b.phase==='connecting'?'Đang kết nối cầu nối…':(b.error?'Cầu nối chưa sẵn sàng: '+b.error:'Cầu nối chưa kết nối.');
+      const by=b.connectivity&&b.connectivity.blockedBy;
+      const reason=({LIGHTSPEED_SYNC_PENDING:'Đang đồng bộ hộp thư Lightspeed; chưa thể gửi.',LIGHTSPEED_SYNC_TIMEOUT:'Đồng bộ hộp thư Lightspeed hết thời gian chờ (LIGHTSPEED_SYNC_TIMEOUT); chưa thể gửi.',LIGHTSPEED_SYNC_FAILED:'Đồng bộ hộp thư Lightspeed thất bại (LIGHTSPEED_SYNC_FAILED); chưa thể gửi.',NATIVE_INCOMPATIBLE:'Thư viện native không tương thích (NATIVE_INCOMPATIBLE); chưa thể gửi.',E2EE_PENDING:'Đang kết nối E2EE; chưa thể gửi.'})[by];
+      bannerText.textContent=reason||(b.phase==='connecting'?'Đang kết nối cầu nối…':(b.error?'Cầu nối chưa sẵn sàng: '+b.error:'Cầu nối chưa kết nối.'));
     }
 
     async function refresh(){

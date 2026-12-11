@@ -2,10 +2,19 @@
   "library": "meta-messenger.js",
   "libraryVersion": "1.1.3",
   "platform": "win32-x64",
+  "abi": 2,
   "patched": {
-    "sha256": "c6334292ee1af6e0520d63113dc273c27a960ac1faa17d5a41ba83ed49ad72db",
-    "source": "mautrix/meta c3dd3dd48290eb102b626d9823ae296f1b50c0c3 + scripts/native/meta-icdc-backport.patch (PR #718)",
+    "sha256": "e20c078031686c530982c6068784e1438e6137969ddddb1adf89e26c046566f8",
+    "source": "mautrix/meta 98a15d2517e5f9248933e21771978eef0e5d0aa4 (DGW main socket, db1 sync errors bubbled, ICDC fix #718 included) + yumi-team/meta-messenger.js bridge-go df5ec17a7c0d68b73357b7cb1a71dfe16d8a42ad + scripts/native/wrapper-dgw.patch",
+    "metaCommit": "98a15d2517e5f9248933e21771978eef0e5d0aa4",
+    "whatsmeow": "v0.0.0-20261208180039-2e604102efac",
+    "transport": "dgw",
     "build": "scripts/native/build-native.ps1"
+  },
+  "rollback": {
+    "sha256": "c6334292ee1af6e0520d63113dc273c27a960ac1faa17d5a41ba83ed49ad72db",
+    "file": "bridge/native/messagix-0.9.4-mqtt-icdc.dll",
+    "note": "0.9.4: mautrix/meta c3dd3dd (MQTT main socket) + ICDC backport. Không báo được lỗi đồng bộ Lightspeed (EnsureSyncedSocket luôn trả nil)."
   },
   "originalSha256": "f8597ba86c90c39cec19b660e75eba59f2022678eb20866b740cfa321036885e"
 }

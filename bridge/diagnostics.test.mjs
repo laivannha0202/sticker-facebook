@@ -36,3 +36,10 @@ test('send ack timeout is not blamed on network/firewall and is maybe-sent',()=>
  assert.equal(classifySend('something odd').outcome,'unknown');
  assert.equal(classifySend('upload: dial tcp timeout').code,'SEND_UPLOAD_FAILED');
 });
+test('Lightspeed databaseID=1 timeout is classified as its own layer, not as network/firewall',()=>{
+ const msg='failed to make lightspeed socket request with DatabaseQuery byte payload (databaseID=1): timeout waiting for response';
+ const r=classify('socket',msg);
+ assert.equal(r.code,'LIGHTSPEED_SYNC_TIMEOUT');assert.equal(/tường lửa|VPN/.test(r.hint),false);
+ assert.equal(classify('lightspeed','LIGHTSPEED_SYNC_FAILED: attempt 1: failed to ensure db 1 is synced: bad payload').code,'LIGHTSPEED_SYNC_FAILED');
+ assert.equal(describeFailure('lightspeed',Error('x timeout')).stageLabel,'Đồng bộ hộp thư Lightspeed (database 1)');
+});

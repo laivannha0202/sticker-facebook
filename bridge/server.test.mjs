@@ -52,3 +52,11 @@ test('send status for an unknown requestId is 404 and resolve validates input',a
  assert.equal((await request('/send-status?id=nope-nope-nope')).status,404);
  assert.equal((await request('/send-resolve',{method:'POST',body:{requestId:'nope-nope-nope',outcome:'seen'}})).status,404);
 });
+test('status reports per-layer connectivity and blocks sending while disconnected',async()=>{
+ const {data}=await request('/status');
+ assert.equal(data.connectivity.sendAllowed,false);
+ assert.equal(data.connectivity.blockedBy,'NOT_CONNECTED');
+ assert.equal(data.connectivity.layers.bridge.code,'BRIDGE_READY');
+ assert.equal(data.connectivity.layers.lightspeed.state,'idle');
+ assert.equal(data.connectivity.layers.send.state,'blocked');
+});

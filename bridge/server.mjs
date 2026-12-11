@@ -11,6 +11,7 @@ import {SendJobs,ConfirmStore,fingerprintOf,writeFileAtomic} from './sending.mjs
 import {createHash} from 'node:crypto';
 import {createNativeCaller,sendStickerAsync} from './native-send.mjs';
 import {describeFailure,DiagnosticLog,environmentReport,STAGES} from './diagnostics.mjs';
+import {Connectivity,evaluateBuild,deliveryCode} from './connectivity.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
 mkdirSync(join(root,'private'),{recursive:true});
@@ -26,6 +27,22 @@ let connectionStartedAt=null,connectionStep=null,timings=null;
 let lastSend=null;
 let failure=null,connectionStage=null,failedAtMs=null;
 const dlog=new DiagnosticLog();
+const conn=new Connectivity();
+// ready = (client tồn tại) và mọi điều kiện gửi đã có bằng chứng riêng (xem connectivity.mjs); KHÔNG suy ra từ fullyReady.
+function refreshReady(){
+  ready=client!==null&&conn.sendAllowed;
+  if(ready){clearTimeout(connectionTimer);phase='ready';connectionStage='runtime';}
+  else if(phase==='ready'){phase='connecting';connectionStep='resyncing';connectionStage=conn.lightspeed==='synced'?'e2ee':'lightspeed';}
+}
+const BLOCK_TEXT={
+  LIGHTSPEED_SYNC_PENDING:'Hộp thư Lightspeed chưa đồng bộ xong. Chưa gửi gì.',
+  LIGHTSPEED_SYNC_TIMEOUT:'Đồng bộ Lightspeed database 1 hết thời gian chờ nên hộp thư chưa được xác minh. Chưa gửi gì.',
+  LIGHTSPEED_SYNC_FAILED:'Đồng bộ Lightspeed database 1 thất bại nên hộp thư chưa được xác minh. Chưa gửi gì.',
+  NATIVE_INCOMPATIBLE:'messagix.dll không tương thích với cầu nối này. Chưa gửi gì.',
+  E2EE_PENDING:'E2EE chưa kết nối. Chưa gửi gì.'
+};
+// Trả lỗi 409 có mã nguyên nhân thật. Thông điệp cũ giữ nguyên khi chưa kết nối để worker.js còn tự kết nối.
+const notReady=reply=>{const by=conn.blockedBy;return by&&by!=='NOT_CONNECTED'?reply(409,{error:BLOCK_TEXT[by]||'Chưa đủ điều kiện gửi.',code:by,connectivity:conn.snapshot()}):reply(409,{error:'E2EE is not ready. Connect first.'});};
 const libDir=join(root,'node_modules','meta-messenger.js');
 const devicePath=join(root,'private','device.db');
 const confirmations=new ConfirmStore();
@@ -57,6 +74,16 @@ export const sendNative=(session,chatJid,data)=>{
   nativeCall??=createNativeCaller(nativeFile);
   return sendStickerAsync(nativeCall,session.handle,chatJid,data);
 };
+let nativeBuild=null;
+// DLL tự khai báo bản dựng (MxBuildInfo). DLL cũ không có hàm này nên bị coi là không tương thích.
+async function nativeBuildProblem(){
+  if(nativeBuild)return nativeBuild.problem;
+  let info=null,lock=null;
+  try{lock=JSON.parse(readFileSync(join(root,'native-lock.json'),'utf8'));}catch{}
+  if(existsSync(nativeFile)){try{nativeCall??=createNativeCaller(nativeFile);info=await nativeCall('MxBuildInfo',{});}catch{info=null;}}
+  nativeBuild={info,problem:evaluateBuild(info,lock)};
+  return nativeBuild.problem;
+}
 const logPath=join(root,'private','live-test-log.json');
 const GROUP_JID=/^\d{5,25}@g\.us$/;
 function readLog(){try{return JSON.parse(readFileSync(logPath,'utf8'));}catch(error){if(error.code==='ENOENT')return [];throw Error('live-test-log.json không đọc được: '+error.message);}}
@@ -86,7 +113,7 @@ function restoreRoutes(owner){
 async function releaseSession(session,nextPhase,error=null,why=null){
   if(client!==session)return;
   generation++;
-  clearTimeout(connectionTimer);ready=false;phase=nextPhase;lastError=error;client=null;threads.clear();confirmations.clear();
+  clearTimeout(connectionTimer);ready=false;conn.reset();phase=nextPhase;lastError=error;client=null;threads.clear();confirmations.clear();
   if(why){failure=why;failedAtMs=Date.now()-(connectionStartedAt||Date.now());}
   // Không đóng client khi lời gọi native chưa kết thúc (handle phải còn hợp lệ suốt lời gọi).
   if(!await jobs.idle(15000))dlog.add('warn','release-busy','Đóng client khi lời gọi gửi native vẫn chạy sau 15 giây; lần gửi đó ở trạng thái chưa xác định.');
@@ -105,6 +132,8 @@ function authorized(req){const value=Buffer.from(req.headers.authorization||'');
 const SETTLE_WAIT_MS=Number(process.env.STICKER_SETTLE_WAIT_MS)||6000;
 // Bắt đầu một lần gửi; trả trạng thái job (có thể còn 'sending'). Client hỏi tiếp bằng /send-status, KHÔNG gửi lại.
 async function deliver(route,data,requestId){
+  // Chốt chặn cuối: không bao giờ gọi native khi các điều kiện thực tế chưa được xác minh (ví dụ sync Lightspeed lỗi).
+  if(!ready||!conn.sendAllowed)return {status:409,code:conn.blockedBy||'NOT_CONNECTED',error:BLOCK_TEXT[conn.blockedBy]||'Chưa đủ điều kiện gửi. Chưa gửi gì.'};
   const session=client,gen=generation,owner=accountId;
   const started=jobs.start({requestId,fingerprint:fingerprintOf(route.chatJid,data),recipientId:route.recipientId,accountId:owner,generation:gen,send:async()=>{
     const result=await sendNative(session,route.chatJid,data);
@@ -128,8 +157,12 @@ export const server=http.createServer(async(req,res)=>{
       try{const result=await (method==='grabcut'?removeWithGrabcut(image,rect,strokes):removeWithU2net(image));return reply(200,{image:'data:image/png;base64,'+result.png,elapsedMs:result.elapsedMs});}
       catch(error){return reply(422,{error:error.message});}
     }
-    if(req.method==='GET'&&req.url==='/status')return reply(200,{bridge:{version:bridgeVersion,pid:process.pid,startedAt:bridgeStartedAt,nativeMismatch:nativeMismatch()},phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:jobs.latest(),nativeBusy:!!jobs.active(),jobStore:{loadError:jobs.loadError,persistError:jobs.persistError||null},threads:[...threads.keys()]});
-    if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,environment:environmentReport({libDir,devicePath}),jobs:{loadError:jobs.loadError,persistError:jobs.persistError||null,nativeBusy:!!jobs.active()},log:dlog.list()});
+    if(req.method==='GET'&&req.url==='/status'){
+      const nativeProblem=await nativeBuildProblem();
+      const latest=jobs.latest();
+      return reply(200,{bridge:{version:bridgeVersion,pid:process.pid,startedAt:bridgeStartedAt,nativeMismatch:nativeMismatch(),nativeProblem,native:nativeBuild?.info||null},phase,ready,connectivity:conn.snapshot({verifiedSend:jobs.hasVerified(accountId),route:latest?threads.has(latest.recipientId):null}),delivery:deliveryCode(latest),error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:latest,nativeBusy:!!jobs.active(),jobStore:{loadError:jobs.loadError,persistError:jobs.persistError||null},threads:[...threads.keys()]});
+    }
+    if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,connectivity:conn.snapshot({verifiedSend:jobs.hasVerified(accountId)}),environment:environmentReport({libDir,devicePath}),jobs:{loadError:jobs.loadError,persistError:jobs.persistError||null,nativeBusy:!!jobs.active()},log:dlog.list()});
     if(req.method==='POST'&&req.url==='/disconnect'){
       const session=client;
       if(session){dlog.add('info','disconnect','Người dùng yêu cầu ngắt kết nối');await releaseSession(session,'disconnected');}
@@ -200,8 +233,9 @@ export const server=http.createServer(async(req,res)=>{
       const {cookies,platform='facebook'}=await body(req);
       if(!['facebook','messenger'].includes(platform))return reply(400,{error:'Invalid platform'});
       if(!cookies?.c_user||!cookies?.xs)return reply(400,{error:'Missing Facebook session. Log in to Facebook in this Edge profile.'});
-      const mismatch=nativeMismatch();
-      if(mismatch){failure={code:'NATIVE_VERSION_MISMATCH',stage:'preflight',stageLabel:STAGES.preflight,message:mismatch,hint:mismatch,at:new Date().toISOString()};phase='connection-error';lastError=mismatch+' [NATIVE_VERSION_MISMATCH]';return reply(500,{error:lastError,failure});}
+      const mismatch=nativeMismatch()||await nativeBuildProblem();
+      if(mismatch){failure={code:'NATIVE_VERSION_MISMATCH',stage:'preflight',stageLabel:STAGES.preflight,message:mismatch,hint:mismatch,at:new Date().toISOString()};phase='connection-error';lastError=mismatch+' [NATIVE_VERSION_MISMATCH]';conn.reset();conn.setNativeProblem(mismatch);return reply(500,{error:lastError,failure});}
+      conn.begin();
       restoreRoutes(String(cookies.c_user));
       const secrets=Object.values(cookies).filter(v=>typeof v==='string');
       phase='connecting';lastError=null;failure=null;failedAtMs=null;connectionStartedAt=Date.now();connectionStep='logging-in';connectionStage='client-init';timings={restoringDevice:existsSync(devicePath)};
@@ -223,18 +257,46 @@ export const server=http.createServer(async(req,res)=>{
       // Gắn nhãn giai đoạn E2EE: thư viện tự gọi connectE2EE() sau connect() và phát lại lỗi dưới dạng 'error' chung.
       const originalE2ee=session.connectE2EE.bind(session);
       session.connectE2EE=async()=>{try{return await originalE2ee();}catch(error){error.stage='e2ee';throw error;}};
-      session.on('ready',()=>{if(client!==session||ready)return;connectionStep='starting-e2ee';connectionStage='e2ee';timings.socketMs=Date.now()-connectionStartedAt;dlog.add('info','ready','Socket Meta sẵn sàng sau '+timings.socketMs+' ms');});
-      session.on('e2eeConnected',()=>{if(client!==session||ready)return;connectionStep='waiting-ready';timings.e2eeMs=Date.now()-connectionStartedAt;dlog.add('info','e2eeConnected','E2EE kết nối sau '+timings.e2eeMs+' ms');});
-      session.on('fullyReady',()=>{if(client!==session)return;clearTimeout(connectionTimer);ready=true;phase='ready';lastError=null;failure=null;connectionStep='ready';connectionStage='runtime';timings.totalMs=Date.now()-connectionStartedAt;dlog.add('info','fullyReady','Sẵn sàng sau '+timings.totalMs+' ms');});
-      session.on('disconnected',data=>{dlog.add('warn','disconnected',data?.reason||data?.message||'');if(client!==session)return;if(!ready&&phase==='connecting')return fail(connectionStage,Error(data?.message||'disconnected before ready'),'disconnected');return releaseSession(session,'disconnected');});
-      session.on('error',error=>{if(client===session)return fail(connectionStage||'socket',error);});
-      connectionTimer=setTimeout(()=>fail(connectionStage||'socket',Error('timed out after 90s waiting for '+(connectionStage||'socket')),'connection-timeout'),90000);
+      session.on('ready',()=>{
+        if(client!==session)return;
+        // Với DLL mới, 'ready' = messagix.ConnectedEvent: đồng bộ Lightspeed database 1 đã thành công. Đây là bằng chứng của riêng lớp đó.
+        conn.loginOk();conn.lightspeedSynced();timings.socketMs=Date.now()-connectionStartedAt;
+        if(!ready){connectionStep=conn.e2ee==='connected'?'waiting-ready':'starting-e2ee';connectionStage='e2ee';}
+        dlog.add('info','lightspeed-synced','Lightspeed database 1 đồng bộ xong, socket Meta mở sau '+timings.socketMs+' ms');refreshReady();
+      });
+      session.on('reconnected',()=>{if(client!==session)return;conn.lightspeedSynced();dlog.add('info','reconnected','Socket Meta kết nối lại và đồng bộ xong.');refreshReady();});
+      session.on('e2eeConnected',()=>{if(client!==session)return;conn.e2eeConnected();if(!ready){connectionStep='waiting-ready';timings.e2eeMs=Date.now()-connectionStartedAt;}dlog.add('info','e2eeConnected','E2EE kết nối sau '+(Date.now()-connectionStartedAt)+' ms');refreshReady();});
+      session.on('fullyReady',()=>{
+        if(client!==session)return;
+        // fullyReady chỉ ghép hai sự kiện (ready + e2eeConnected); trạng thái thật do conn quyết định.
+        refreshReady();
+        dlog.add('info','fullyReady','fullyReady sau '+(Date.now()-connectionStartedAt)+' ms; lightspeed='+conn.lightspeed+' e2ee='+conn.e2ee+' sendAllowed='+conn.sendAllowed);
+        if(!ready)return;
+        clearTimeout(connectionTimer);lastError=null;failure=null;connectionStep='ready';timings.totalMs=Date.now()-connectionStartedAt;
+      });
+      session.on('disconnected',data=>{conn.e2eeDown();dlog.add('warn','disconnected',data?.reason||data?.message||'');if(client!==session)return;if(!ready&&phase==='connecting')return fail(connectionStage,Error(data?.message||'disconnected before ready'),'disconnected');return releaseSession(session,'disconnected');});
+      session.on('error',error=>{
+        if(client!==session)return;
+        const c=conn.nativeError(error?.message);
+        // Lỗi đồng bộ/socket tạm thời: messagix tự thử lại; chỉ ghi nhận trạng thái thật, KHÔNG coi là sẵn sàng và KHÔNG ép gửi.
+        if(c.kind==='sync-failed'||c.kind==='sync-timeout'||c.kind==='socket-transient'){
+          if(c.kind!=='socket-transient')connectionStage='lightspeed';
+          dlog.add('error',c.kind==='sync-timeout'?'lightspeed-sync-timeout':c.kind==='sync-failed'?'lightspeed-sync-failed':'socket-transient',String(error?.message||''),secrets);
+          refreshReady();return;
+        }
+        return fail(connectionStage||'socket',error);
+      });
+      connectionTimer=setTimeout(()=>{
+        const stage=conn.login&&conn.lightspeed!=='synced'?'lightspeed':(connectionStage||'socket');
+        const detail=stage==='lightspeed'?(conn.lightspeedDetail||'Lightspeed database 1 chưa đồng bộ xong sau 90 giây (timeout)'):'timed out after 90s waiting for '+stage;
+        fail(stage,Error(detail),'connection-timeout');
+      },90000);
       connectionTimer.unref();
       // Keep only routing metadata, never log or retain chat text.
       session.on('e2eeMessage',msg=>{if(client===session&&msg.threadId&&msg.chatJid){threads.set(String(msg.threadId),msg.chatJid);saveRoutes();}});
       reply(202,{phase});
       connectionStage='login';
-      (async()=>{await session.connect();if(connectionStage==='login')connectionStage='socket';dlog.add('info','login-ok','Đăng nhập native thành công; đang chờ socket/E2EE');})().catch(error=>fail('login',error));
+      (async()=>{await session.connect();conn.loginOk();if(connectionStage==='login')connectionStage='socket';dlog.add('info','login-ok','Đăng nhập native thành công; đang chờ đồng bộ Lightspeed và E2EE (chưa có bằng chứng hộp thư đã đồng bộ)');})().catch(error=>fail('login',error));
       return;
     }
     if(req.method==='POST'&&req.url==='/encode'){
@@ -248,7 +310,7 @@ export const server=http.createServer(async(req,res)=>{
     }
     // Kiểm thử gửi thật: bước 1 chỉ chuẩn bị và trả về thông tin để người dùng đối chiếu, không gửi.
     if(req.method==='POST'&&req.url==='/live-test/prepare'){
-      if(!ready)return reply(409,{error:'E2EE chưa sẵn sàng.'});
+      if(!ready)return notReady(reply);
       const {threadId,recipientId,webp}=await body(req);
       const data=typeof webp==='string'?Buffer.from(webp,'base64'):null;
       const info=data&&data.length<=MAX_STICKER_BYTES?inspectWebP(data):null;
@@ -268,7 +330,7 @@ export const server=http.createServer(async(req,res)=>{
       return reply(200,{token,expiresAt,...preview});
     }
     if(req.method==='POST'&&req.url==='/live-test/send'){
-      if(!ready)return reply(409,{error:'E2EE chưa sẵn sàng.'});
+      if(!ready)return notReady(reply);
       const {token,requestId}=await body(req);
       const planned=typeof token==='string'?confirmations.take(token):null;
       if(!planned)return reply(409,{error:'Mã xác nhận hết hạn hoặc đã dùng. Chuẩn bị lại và xác nhận lại.',code:'CONFIRM_INVALID'});
@@ -298,7 +360,7 @@ export const server=http.createServer(async(req,res)=>{
       return reply(200,{log:log.slice(-20).map(e=>{const j=jobs.get(e.requestId);return j?{...e,stage:j.stage,code:j.code||null}:e;})});
     }
     if(req.method==='POST'&&req.url==='/sticker'){
-      if(!ready)return reply(409,{error:'E2EE is not ready. Connect first.'});
+      if(!ready)return notReady(reply);
       const {threadId,recipientId,webp,requestId}=await body(req);
       if(typeof threadId!=='string'||!/^\d+$/.test(threadId)||typeof webp!=='string')return reply(400,{error:'Invalid sticker request'});
       let route=resolveRoute(threads,threadId,recipientId);

@@ -7,6 +7,7 @@ import {readFileSync,writeFileSync,renameSync,openSync,fsyncSync,closeSync,unlin
 // 'settled' = native đã trả về, 'lost' = bridge khởi động lại khi đang chạy (không biết native có chạy tiếp hay không).
 export const SEND_STAGES=['preparing','pending','sending','submitted','failed','unknown','verified'];
 const ACTIVE=new Set(['preparing','pending','sending']);
+const LEGACY_ACK_TIMEOUT=/timed out waiting for message send response/i;
 const MESSAGES={
   NATIVE_NO_RESPONSE:'Thư viện native chưa trả kết quả trong thời gian chờ. Sticker có thể đã được gửi hoặc chưa. Mở cuộc trò chuyện để kiểm tra trước khi gửi lại.',
   BRIDGE_RESTARTED:'Cầu nối đã khởi động lại giữa lúc đang gửi nên không biết kết quả. Mở cuộc trò chuyện để kiểm tra trước khi gửi lại.',
@@ -38,6 +39,8 @@ export class SendJobs{
         try{
           for(const j of JSON.parse(raw)){
             if(ACTIVE.has(j.stage)||j.execution==='running'){Object.assign(j,{stage:'unknown',execution:'lost',code:'BRIDGE_RESTARTED',message:MESSAGES.BRIDGE_RESTARTED,updatedAt:this.now()});}
+            // Bản ≤0.9.2 ghi 'failed' cho timeout chờ ack của Meta. Timeout đó xảy ra SAU khi khung mã hóa đã gửi, nên không chứng minh chưa gửi.
+            else if(j.stage==='failed'&&LEGACY_ACK_TIMEOUT.test(j.message||'')&&j.observation!=='not-seen'&&j.outcome!=='not-sent'&&j.outcome!=='rejected'){Object.assign(j,{stage:'unknown',execution:j.execution||'settled',code:'SEND_ACK_TIMEOUT',outcome:'maybe-sent',message:'Meta không phản hồi xác nhận gửi kịp thời (bản ghi cũ đã được phân loại lại: không có bằng chứng chưa gửi).',hint:'Mở cuộc trò chuyện (trình duyệt và điện thoại) để kiểm tra rồi xác nhận kết quả; đừng gửi lại trước đó.',reclassified:true});}
             this.jobs.set(j.requestId,j);
           }
         }catch(error){this.loadError='send-jobs.json hỏng: '+error.message;}
@@ -65,6 +68,8 @@ export class SendJobs{
     return {...rest,timings:{totalMs:j.updatedAt-j.createdAt,stages:history||[]}};
   }
   latest(){let last=null;for(const j of this.jobs.values())last=j;return last?this.snapshot(last):null;}
+  // Có ít nhất một lần gửi do NGƯỜI DÙNG xác nhận là đã thấy sticker (bằng chứng duy nhất cho khả năng gửi thật).
+  hasVerified(accountId=null){for(const j of this.jobs.values())if(j.stage==='verified'&&(!accountId||j.accountId===accountId))return true;return false;}
   // Chờ tối đa ms cho job rời trạng thái đang chạy (không gửi lại, chỉ quan sát).
   async settle(id,ms){
     const end=this.now()+ms;

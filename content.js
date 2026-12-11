@@ -13,7 +13,7 @@
 
   function call(message){
     return chrome.runtime.sendMessage(message).then(reply=>{
-      if(!reply||!reply.ok) throw Error((reply&&reply.error)||'Không có phản hồi từ cầu nối.');
+      if(!reply||!reply.ok) throw Object.assign(Error((reply&&reply.error)||'Không có phản hồi từ cầu nối.'),{code:reply&&reply.code});
       return reply.data;
     });
   }
@@ -105,10 +105,54 @@
     return out.base64;
   }
 
+  // ---- Theo dõi SendJob (trạng thái thật nằm ở bridge; ở đây chỉ giữ requestId để khôi phục) ----
+  const PENDING_KEY='pendingSend';
+  let pendingState=null,followToken=0;
+  const getPending=async()=>(await chrome.storage.local.get({[PENDING_KEY]:null}))[PENDING_KEY];
+  const savePending=p=>chrome.storage.local.set({[PENDING_KEY]:p});
+  async function clearPending(){ pendingState=null; followToken++; await chrome.storage.local.remove(PENDING_KEY); }
+  function showView(job){
+    const view=LOGIC.describeJob(job);
+    if(activeSession) activeSession.ui.setStatus(view.text,view.tone);
+    return view;
+  }
+  async function followPending(pending){
+    const token=++followToken;
+    const startedAt=Date.now();
+    pendingState={pending,job:pendingState&&pendingState.pending.requestId===pending.requestId?pendingState.job:null};
+    while(token===followToken){
+      let job;
+      try{ job=await call({type:'bridge-send-status',requestId:pending.requestId}); }
+      catch(err){ job={requestId:pending.requestId,stage:'unknown',code:err.code||'SEND_UNKNOWN'}; }
+      if(token!==followToken) return;
+      pendingState={pending,job};
+      const view=showView(job);
+      if(view.kind==='submitted'||view.kind==='verified'||view.kind==='failed'){
+        if(view.kind==='submitted'){ try{ await library.markUsed(pending.stickerId); }catch{} }
+        await clearPending();
+        return;
+      }
+      const age=Date.now()-startedAt;
+      if(age>15*60_000) return; // giữ pending; mở lại Picker sẽ theo dõi tiếp
+      await new Promise(r=>setTimeout(r,age<120_000?3000:15000));
+    }
+  }
+  async function restorePending(){
+    const p=await getPending();
+    if(!p||(p.viewer&&p.viewer!==viewerId())) return;
+    if(pendingState&&pendingState.pending.requestId===p.requestId) return;
+    followPending(p);
+  }
+
   async function deliver(sticker,session){
     const before=snapshot(session.composer);
     const plan=await planFor(before);
     if(plan.kind==='message'){ session.ui.setStatus(plan.text,'error'); return; }
+    if(pendingState&&LOGIC.pendingBlocks(pendingState.pending,pendingState.job,{stickerId:sticker.id,contextKey:plan.recipientId})){
+      // Một lần gửi trước đó vẫn đang chạy hoặc chưa rõ kết quả: không gửi thêm (tránh gửi trùng).
+      showView(pendingState.job||{requestId:pendingState.pending.requestId,stage:'unknown'});
+      return;
+    }
     if(plan.kind==='pair'){ session.pairKey=plan.key; session.ui.showPairing(plan.reason); return; }
 
     session.ui.setStatus('Đang gửi…');
@@ -121,16 +165,31 @@
     }
 
     const requestId=LOGIC.makeRequestId(()=>crypto.randomUUID());
+    const pending={requestId,stickerId:sticker.id,contextKey:plan.recipientId,viewer:viewerId(),startedAt:Date.now()};
+    // Ghi requestId TRƯỚC khi gửi để mở lại Picker/đổi tab vẫn tra được lần gửi này.
+    await savePending(pending);
+    pendingState={pending,job:null};followToken++;
+    let job;
     try{
-      await call({type:'bridge-sticker',threadId:plan.threadId,surface:surfaceOf(before),recipientId:plan.recipientId,requestId,webp});
+      job=await call({type:'bridge-sticker',threadId:plan.threadId,surface:surfaceOf(before),recipientId:plan.recipientId,requestId,webp});
     }catch(err){
-      session.ui.setStatus('Chưa xác nhận gửi: '+err.message+'. Kiểm tra chat trước khi thử lại để tránh gửi trùng.','error');
+      const kind=LOGIC.sendErrorKind(err.code);
+      if(kind==='not-started'||kind==='failed'){
+        await clearPending();
+        session.ui.setStatus((kind==='failed'?'Gửi thất bại: ':'Chưa gửi gì: ')+err.message,'error');
+        return;
+      }
+      // Đang chạy hoặc chưa rõ: KHÔNG phải thất bại. Giữ requestId và tiếp tục theo dõi, không gửi lại.
+      session.ui.setStatus(err.message+' Đang theo dõi lần gửi '+requestId.slice(0,8)+'; đừng gửi lại.','warn');
+      followPending(pending);
       return;
     }
     try{
       await library.markUsed(sticker.id);
     }catch{}
-    session.ui.setStatus('Đã gửi lệnh tới Messenger','ok');
+    await clearPending();
+    const view=LOGIC.describeJob(job);
+    session.ui.setStatus(view.text,view.tone);
     setTimeout(()=>{ if(activeSession===session) session.ui.close(true); },900);
   }
 
@@ -173,6 +232,9 @@
     const session={composer,anchor,pairKey:null,ui};
     activeSession=session;
     ui.open(anchor);
+    // Khôi phục trạng thái lần gửi dở dang (nếu có) sau khi mở lại Picker.
+    if(pendingState&&pendingState.job) showView(pendingState.job);
+    restorePending().catch(()=>{});
   }
 
   function attachAll(){
@@ -223,4 +285,5 @@
 
   attachAll();
   autoConnect();
+  restorePending().catch(()=>{});
 })();

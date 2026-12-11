@@ -192,3 +192,28 @@ test('groupRouteFor matches thread id against route recipient ids',()=>{
   assert.equal(L.groupRouteFor(routes,null), false);
   assert.equal(L.groupRouteFor(null,'300'), false);
 });
+
+test('send error kinds: only bridge-side refusals count as "nothing sent"; timeouts and pending are never failures',()=>{
+  for(const code of ['LIGHTSPEED_SYNC_TIMEOUT','LIGHTSPEED_SYNC_FAILED','NATIVE_INCOMPATIBLE','BRIDGE_STALE','SEND_BUSY','PRIOR_SEND_UNKNOWN','DUPLICATE_RECENT'])assert.equal(L.sendErrorKind(code),'not-started',code);
+  assert.equal(L.sendErrorKind('SEND_PENDING'),'active');
+  for(const code of ['SEND_UNKNOWN','SEND_RESPONSE_TIMEOUT','SEND_ACK_TIMEOUT','BRIDGE_UNREACHABLE',undefined])assert.equal(L.sendErrorKind(code),'unknown',String(code));
+  assert.equal(L.sendErrorKind('SEND_UPLOAD_FAILED'),'failed');
+});
+test('describeJob separates sending, unknown, submitted, verified and failed',()=>{
+  const id='0123456789abcdef';
+  assert.equal(L.describeJob({requestId:id,stage:'sending'}).kind,'active');
+  const unknown=L.describeJob({requestId:id,stage:'unknown',code:'SEND_ACK_TIMEOUT'});
+  assert.equal(unknown.kind,'unknown');assert.equal(unknown.tone,'warn');assert.match(unknown.text,/CÓ THỂ đã tới/);
+  assert.match(L.describeJob({requestId:id,stage:'submitted'}).text,/chưa tự xác minh/);
+  assert.equal(L.describeJob({requestId:id,stage:'verified'}).kind,'verified');
+  assert.equal(L.describeJob({requestId:id,stage:'failed',code:'X',message:'m'}).tone,'error');
+});
+test('a running or unknown send blocks duplicates; settled sends do not',()=>{
+  const pending={requestId:'r1',stickerId:'s1',contextKey:'100'};
+  assert.equal(L.pendingBlocks(pending,{stage:'sending'},{stickerId:'other',contextKey:'200'}),true);
+  assert.equal(L.pendingBlocks(pending,{stage:'unknown'},{stickerId:'s1',contextKey:'100'}),true);
+  assert.equal(L.pendingBlocks(pending,{stage:'unknown'},{stickerId:'s2',contextKey:'100'}),false);
+  assert.equal(L.pendingBlocks(pending,null,{stickerId:'s1',contextKey:'100'}),true);
+  assert.equal(L.pendingBlocks(pending,{stage:'submitted'},{stickerId:'s1',contextKey:'100'}),false);
+  assert.equal(L.pendingBlocks(null,null,{stickerId:'s1',contextKey:'100'}),false);
+});

@@ -1,0 +1,156 @@
+diff --git a/bridge/events.go b/bridge/events.go
+index 293bf0b..94db3fb 100644
+--- a/bridge/events.go
++++ b/bridge/events.go
+@@ -1,6 +1,7 @@
+ package bridge
+ 
+ import (
++	"errors"
+ 	"context"
+ 	"fmt"
+ 	"net/url"
+@@ -227,28 +228,41 @@ func (c *Client) handleEvent(ctx context.Context, evt any) {
+ 	})
+ 
+ 	switch e := evt.(type) {
+-	case *messagix.Event_Ready:
++	case *messagix.ConnectedEvent:
++		// Với messagix mới, ConnectedEvent chỉ phát sau khi đồng bộ Lightspeed database 1 thành công
++		// (lỗi đồng bộ được trả lên; xem onSocketConnect). Đây KHÔNG phải bằng chứng gửi được tin nhắn.
+ 		c.emitEvent(EventTypeReady, map[string]any{
+-			"isNewSession": e.IsNewSession,
++			"isNewSession":     true,
++			"lightspeedSynced": true,
+ 		})
+ 
+-	case *messagix.Event_Reconnected:
++	case *messagix.ReconnectedEvent:
+ 		c.emitEvent(EventTypeReconnected, nil)
+ 
+-	case *messagix.Event_SocketError:
++	case *messagix.TransientDisconnectEvent:
++		// Vòng lặp kết nối của messagix tự thử lại; mã 2 = không nghiêm trọng, nhưng phải báo để bridge không coi là sẵn sàng.
++		prefix := "META_SOCKET_TRANSIENT"
++		if errors.Is(e.Err, messagix.ErrFatalSocketSyncError) {
++			prefix = "LIGHTSPEED_SYNC_FAILED"
++		}
++		msg := "disconnected"
++		if e.Err != nil {
++			msg = e.Err.Error()
++		}
+ 		c.emitEvent(EventTypeError, &ErrorEvent{
+-			Message: e.Err.Error(),
++			Message: fmt.Sprintf("%s: attempt %d: %s", prefix, e.ConnectionAttempts, msg),
++			Code:    2,
+ 		})
+ 
+-	case *messagix.Event_PermanentError:
++	case *messagix.PermanentErrorEvent:
+ 		c.emitEvent(EventTypeError, &ErrorEvent{
+-			Message: e.Err.Error(),
++			Message: "META_SOCKET_PERMANENT: " + e.Err.Error(),
+ 			Code:    1,
+ 		})
+ 
+-	case *messagix.Event_PublishResponse:
+-		if e.Table != nil {
+-			c.handleTable(e.Table)
++	case *table.LSTable:
++		if e != nil {
++			c.handleTable(e)
+ 		}
+ 	}
+ }
+diff --git a/bridge/media.go b/bridge/media.go
+index 469bf65..6f51757 100644
+--- a/bridge/media.go
++++ b/bridge/media.go
+@@ -18,6 +18,7 @@ import (
+ 	"google.golang.org/protobuf/proto"
+ 
+ 	"go.mau.fi/mautrix-meta/pkg/messagix"
++	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
+ 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
+ 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+ )
+@@ -39,14 +40,14 @@ type UploadMediaResult struct {
+ 
+ // UploadMedia uploads media to Messenger
+ func (c *Client) UploadMedia(opts *UploadMediaOptions) (*UploadMediaResult, error) {
+-	media := &messagix.MercuryUploadMedia{
++	media := &httpclient.MercuryUploadMedia{
+ 		Filename:    opts.Filename,
+ 		MimeType:    opts.MimeType,
+ 		MediaData:   opts.Data,
+ 		IsVoiceClip: opts.IsVoice,
+ 	}
+ 
+-	resp, err := c.Messagix.SendMercuryUploadRequest(c.ctx, opts.ThreadID, media)
++	resp, err := c.Messagix.GetHTTP().SendMercuryUploadRequest(c.ctx, opts.ThreadID, media)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -313,13 +314,13 @@ type SetGroupPhotoOptions struct {
+ // SetGroupPhoto sets the group photo/avatar
+ func (c *Client) SetGroupPhoto(opts *SetGroupPhotoOptions) error {
+ 	// Upload the image first
+-	media := &messagix.MercuryUploadMedia{
++	media := &httpclient.MercuryUploadMedia{
+ 		Filename:  "group_photo.jpg",
+ 		MimeType:  opts.MimeType,
+ 		MediaData: opts.Data,
+ 	}
+ 
+-	resp, err := c.Messagix.SendMercuryUploadRequest(c.ctx, opts.ThreadID, media)
++	resp, err := c.Messagix.GetHTTP().SendMercuryUploadRequest(c.ctx, opts.ThreadID, media)
+ 	if err != nil {
+ 		return fmt.Errorf("failed to upload group photo: %w", err)
+ 	}
+diff --git a/bridge/store.go b/bridge/store.go
+index d4cec0d..ae57229 100644
+--- a/bridge/store.go
++++ b/bridge/store.go
+@@ -5,7 +5,6 @@ import (
+ 	"strconv"
+ 	"time"
+ 
+-	"go.mau.fi/mautrix-meta/pkg/messagix"
+ 	"go.mau.fi/whatsmeow/store"
+ 	waTypes "go.mau.fi/whatsmeow/types"
+ 	"go.mau.fi/whatsmeow/util/keys"
+@@ -318,5 +317,4 @@ func (ds *DeviceStore) DeleteOldBufferedHashes(ctx context.Context) error {
+ }
+ 
+ // Unused imports fix
+-var _ = messagix.ErrTokenInvalidated
+ var _ = strconv.Atoi
+diff --git a/main.go b/main.go
+index 3b0551f..130e4e6 100644
+--- a/main.go
++++ b/main.go
+@@ -42,6 +42,24 @@ func fail(err error) *C.char {
+ 	return C.CString(string(b))
+ }
+ 
++// Đặt bằng -ldflags "-X main.metaCommit=... -X main.wrapperRev=..." khi dựng.
++var metaCommit = "unknown"
++var wrapperRev = "unknown"
++
++// MxBuildInfo cho bridge biết DLL này là bản nào và có báo lỗi đồng bộ Lightspeed hay không,
++// để bridge từ chối DLL cũ thay vì hiển thị trạng thái sẵn sàng giả.
++//
++//export MxBuildInfo
++func MxBuildInfo(input *C.char) *C.char {
++	return success(map[string]interface{}{
++		"abi":                 2,
++		"metaCommit":          metaCommit,
++		"wrapperRev":          wrapperRev,
++		"transport":           "dgw",
++		"lightspeedSyncEvent": true,
++	})
++}
++
+ //export MxFreeCString
+ func MxFreeCString(s *C.char) {
+ 	C.free(unsafe.Pointer(s))

@@ -12,3 +12,16 @@ func (ds *DeviceStore) AddOutgoingEvent(ctx context.Context, chatJID waTypes.JID
 func (ds *DeviceStore) DeleteOldOutgoingEvents(ctx context.Context) error {
 	return nil
 }
+
+// whatsmeow >= 2026-12 added these to ChatSettingsStore/PrivacyTokenStore. Nothing here is persisted or used by sticker sending.
+func (ds *DeviceStore) PutWASARootSecretID(ctx context.Context, chat waTypes.JID, id waTypes.MessageID) error {
+	return nil
+}
+
+func (ds *DeviceStore) GetWASARootSecretID(ctx context.Context, chat waTypes.JID) (waTypes.MessageID, error) {
+	return "", nil
+}
+
+func (ds *DeviceStore) DeleteExpiredPrivacyTokens(ctx context.Context, cutoff time.Time) (int64, error) {
+	return 0, nil
+}

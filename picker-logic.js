@@ -202,7 +202,36 @@
     const m=/^data:(image\/(?:png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(url||''));
     return m?{mime:m[1],base64:m[2]}:null;
   }
-  const api={threadIdFromPath,isThreadSurfacePath,contextKey,identityKey,normalizeText,matchesQuery,sortByRecent,filterForTab,detectDarkMode,createSendGuard,makeRequestId,shouldAllowSend,isVisible,pageHeaderLinks,popupHeaderLinks,isChatWindowSize,boundCache,pickContextFromLocation,isFacebookPopupSurface,groupRouteFor,planSend,popoverPlacement,parseDataUrl,NO_PROFILE_TEXT,GROUP_TEXT,NO_THREAD_TEXT};
+  // ---- Theo dõi lần gửi (SendJob) trong Picker ----
+  // Mã lỗi cho biết bridge CHƯA tạo job (chắc chắn chưa gọi native) — chỉ những mã này mới được coi là "chưa gửi".
+  const NOT_STARTED=new Set(['BRIDGE_STALE','BRIDGE_NOT_PAIRED','NATIVE_VERSION_MISMATCH','NATIVE_INCOMPATIBLE','LIGHTSPEED_SYNC_PENDING','LIGHTSPEED_SYNC_TIMEOUT','LIGHTSPEED_SYNC_FAILED','E2EE_PENDING','NOT_CONNECTED','SEND_BUSY','PRIOR_SEND_UNKNOWN','DUPLICATE_RECENT','BAD_REQUEST_ID','REQUEST_ID_CONFLICT','PERSIST_FAILED']);
+  const UNKNOWN_CODES=new Set(['SEND_UNKNOWN','SEND_RESPONSE_TIMEOUT','SEND_ACK_TIMEOUT','NATIVE_NO_RESPONSE','BRIDGE_UNREACHABLE','BRIDGE_TIMEOUT','BRIDGE_BAD_RESPONSE','BRIDGE_RESTARTED']);
+  function sendErrorKind(code){
+    if(NOT_STARTED.has(code)) return 'not-started';
+    if(code==='SEND_PENDING') return 'active';
+    if(!code||UNKNOWN_CODES.has(code)) return 'unknown';
+    return 'failed';
+  }
+  // Chuyển trạng thái job của bridge thành {kind,tone,text}. kind: active (native còn chạy), unknown (chưa rõ), submitted, verified, failed.
+  function describeJob(job){
+    const id=String(job&&job.requestId||'').slice(0,8);
+    const stage=job&&job.stage;
+    if(stage==='preparing'||stage==='pending'||stage==='sending') return {kind:'active',tone:'warn',text:'Đang gửi… (mã '+id+'). Chưa có xác nhận; đừng gửi lại.'};
+    if(stage==='unknown') return {kind:'unknown',tone:'warn',text:'Chưa xác định'+(job.code?' ('+job.code+')':'')+' (mã '+id+'): sticker CÓ THỂ đã tới. Kiểm tra cuộc trò chuyện trước khi gửi lại.'};
+    if(stage==='submitted') return {kind:'submitted',tone:'ok',text:'Đã gửi lệnh lên Meta (mã '+id+'); chưa tự xác minh người nhận đã thấy.'};
+    if(stage==='verified') return {kind:'verified',tone:'ok',text:'Bạn đã xác nhận sticker hiển thị (mã '+id+').'};
+    if(stage==='failed') return {kind:'failed',tone:'error',text:'Gửi thất bại'+(job.code?' ('+job.code+')':'')+': '+(job.message||'')};
+    return {kind:'unknown',tone:'warn',text:'Chưa rõ trạng thái lần gửi (mã '+id+'). Kiểm tra cuộc trò chuyện.'};
+  }
+  // Lần gửi đang theo dõi (pending) có chặn lần gửi mới không? Đang chạy: chặn mọi sticker. Chưa xác định: chặn cùng sticker + cùng cuộc trò chuyện.
+  function pendingBlocks(pending,job,next){
+    if(!pending) return false;
+    const view=describeJob(job||{requestId:pending.requestId,stage:'unknown'});
+    if(view.kind==='active') return true;
+    if(view.kind==='unknown') return pending.stickerId===next.stickerId&&pending.contextKey===next.contextKey;
+    return false;
+  }
+  const api={threadIdFromPath,isThreadSurfacePath,contextKey,identityKey,normalizeText,matchesQuery,sortByRecent,filterForTab,detectDarkMode,createSendGuard,makeRequestId,shouldAllowSend,isVisible,pageHeaderLinks,popupHeaderLinks,isChatWindowSize,boundCache,pickContextFromLocation,isFacebookPopupSurface,groupRouteFor,planSend,popoverPlacement,parseDataUrl,sendErrorKind,describeJob,pendingBlocks,NO_PROFILE_TEXT,GROUP_TEXT,NO_THREAD_TEXT};
   if(typeof module!=='undefined'&&module.exports) module.exports=api;
   else root.StickerPickerLogic=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

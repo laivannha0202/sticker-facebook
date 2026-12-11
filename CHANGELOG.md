@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.5
+
+Điều tra lỗi `Failed to sync database through socket (databaseID=1): timeout waiting for response` và khác biệt giữa `fullyReady` với đồng bộ thật (chi tiết bằng chứng, nguồn và giới hạn: README, mục 0.9.5).
+
+- Xác nhận bằng đọc mã `c3dd3dd`: `EnsureSyncedSocket` luôn trả `nil`, lỗi đồng bộ chỉ vào log, `Event_Ready` vẫn phát, nên bridge 0.9.4 hiển thị "sẵn sàng" dù đồng bộ Lightspeed database 1 thất bại. Upstream đã bubble lỗi này (`56f0d49`), chuyển socket chính từ MQTT sang DGW (`598da1d`), tăng timeout/ fallback GraphQL (`472a7f0`).
+- Native: `messagix.dll` dựng lại từ mautrix/meta `98a15d2517e5` (đã gồm sửa ICDC #718), whatsmeow `2e604102efac`, wrapper yumi-team `df5ec17a` + `scripts/native/wrapper-dgw.patch`; export `MxBuildInfo`; bỏ `meta-icdc-backport.patch`. `native-lock.json` có `abi`, `metaCommit`, mục `rollback` (DLL 0.9.4 giữ ở `bridge/native/`). Binding JS (meta-messenger.js 1.1.3, koffi 2.16.3) không đổi; đã kiểm tra mọi hàm `Mx*` có mặt.
+- Bridge: `bridge/connectivity.mjs` — trạng thái riêng cho Meta login, Lightspeed (`LIGHTSPEED_SYNC_PENDING/SYNCED/TIMEOUT/FAILED`), E2EE, route, khả năng gửi, giao hàng (`SEND_ACK_TIMEOUT/SEND_UNKNOWN/SEND_VERIFIED`). `ready` và `deliver()` yêu cầu đồng bộ Lightspeed + E2EE + DLL tương thích (`NATIVE_INCOMPATIBLE`). `/status` và `/diagnostics` có `connectivity`, `delivery`, `bridge.native`, `bridge.nativeProblem`. Giai đoạn chẩn đoán `lightspeed`; lỗi Lightspeed không còn bị gộp thành lỗi mạng/tường lửa.
+- `SendJobs`: bản ghi `failed` cũ do timeout chờ ack (≤0.9.2, ví dụ 8918a5a1) được phân loại lại `unknown` và giữ khóa chống trùng; `hasVerified()`.
+- Extension: popup có dòng "Đồng bộ hộp thư (Lightspeed)" và "Khả năng gửi" (không bao giờ xanh khi chưa có lần gửi được xác nhận); trang Cài đặt hiển thị từng lớp; worker chặn gửi khi `nativeProblem`. Picker: lưu `requestId` trước khi gửi, theo dõi `SendJob`, khôi phục khi mở lại, trạng thái vàng cho đang gửi/chưa rõ, chặn gửi trùng, banner nêu đúng lớp bị chặn.
+- `start.bat`: dừng bridge cũ trước rồi mới thay DLL; `ensure-native.mjs` báo rõ khi DLL đang bị nạp.
+- `scripts/audit-send-jobs.mjs`: báo cáo chỉ đọc các lần gửi cũ.
+- Test mới: `bridge/connectivity.test.mjs` (sync timeout, lỗi đồng bộ bị bỏ qua / fullyReady-like nhưng sync lỗi, mất socket sau ready, DLL không tương thích, reset), `sending.test.mjs` (phân loại lại job cũ, `hasVerified`), `diagnostics.test.mjs`, `worker.test.cjs` (native không tương thích), `picker-logic.test.cjs` và `check-picker-ui.cjs` (unknown/pending không là thất bại, không gửi trùng, khôi phục khi mở lại).
+
+CHƯA kiểm chứng: DLL mới với Meta thật (đồng bộ db 1, ack), gửi sticker native thật, hiển thị trên điện thoại. `npm test` PASS, checksum DLL và `fullyReady` không phải bằng chứng đó.
+
 ## 0.9.4
 
 Điều tra lần gửi 8918a5a1 (sticker "nha", WebP động 38 khung, 628 912 byte, gửi cho chính tài khoản đang kết nối):

@@ -125,3 +125,24 @@ test('unknown jobs survive history trimming and corrupt store is reported, not s
   writeFileSync(file,'{not json');
   assert.match(new SendJobs({file}).loadError,/hỏng/);
 });
+
+test('legacy "failed" ack-timeout record is reclassified unknown and keeps the duplicate lock',()=>{
+  const file=join(mkdtempSync(join(tmpdir(),'jobs-')),'send-jobs.json');
+  writeFileSync(file,JSON.stringify([{requestId:'8918a5a1-2c7e',stage:'failed',fingerprint:fp,recipientId:'1',code:'META_TIMEOUT',message:'timed out waiting for message send response',createdAt:1,updatedAt:2,history:[]}]));
+  const jobs=new SendJobs({file});
+  const job=jobs.get('8918a5a1-2c7e');
+  assert.equal(job.stage,'unknown');assert.equal(job.code,'SEND_ACK_TIMEOUT');assert.equal(job.outcome,'maybe-sent');
+  assert.equal(jobs.start({requestId:'req-00000009',fingerprint:fp,send:async()=>({})}).rejected.code,'PRIOR_SEND_UNKNOWN');
+});
+test('user-reported "not seen" failures are NOT reclassified',()=>{
+  const file=join(mkdtempSync(join(tmpdir(),'jobs-')),'send-jobs.json');
+  writeFileSync(file,JSON.stringify([{requestId:'req-00000001',stage:'failed',fingerprint:fp,code:'USER_REPORTED_NOT_SENT',observation:'not-seen',message:'timed out waiting for message send response',createdAt:1,updatedAt:2}]));
+  assert.equal(new SendJobs({file}).get('req-00000001').stage,'failed');
+});
+test('hasVerified is true only after the user confirms seeing the sticker',async()=>{
+  const jobs=new SendJobs();
+  jobs.start({requestId:'req-00000001',fingerprint:fp,accountId:'7',send:async()=>({messageId:'m'})});await tick();
+  assert.equal(jobs.get('req-00000001').stage,'submitted');assert.equal(jobs.hasVerified('7'),false);
+  jobs.resolve('req-00000001','seen');
+  assert.equal(jobs.hasVerified('7'),true);assert.equal(jobs.hasVerified('8'),false);
+});

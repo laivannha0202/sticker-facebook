@@ -24,6 +24,8 @@ runtime:{id:'t',async sendMessage(m){window.__msgs.push(m.type);
 if(m.type==='bridge-auto-connect')return {ok:true,data:{phase:'ready',ready:!window.__notReady}};
 if(m.type==='bridge-resolve-chat')return {ok:true,data:{recipientId:m.identity.userId||'100000000000009',name:'Người thử'}};
 if(m.type==='bridge-routes')return {ok:true,data:{routes:[]}};
+if(m.type==='bridge-send-status')return {ok:true,data:{requestId:m.requestId,stage:'unknown',code:'SEND_ACK_TIMEOUT'}};
+if(m.type==='bridge-sticker'&&window.__unknown){window.__sent.push({threadId:m.threadId,surface:m.surface,recipientId:m.recipientId,requestId:m.requestId,bytes:m.webp.length});return {ok:false,error:'Kết quả gửi chưa xác định.',code:'SEND_UNKNOWN'};}
 if(m.type==='bridge-sticker'){window.__sent.push({threadId:m.threadId,surface:m.surface,recipientId:m.recipientId,requestId:m.requestId,bytes:m.webp.length});await new Promise(r=>setTimeout(r,window.__delay||300));return {ok:true,data:{messageId:'x'}};}
 return {ok:true,data:{}};}}};})();`;
 const header=id=>`<div class="hdr"><a href="https://www.facebook.com/profile.php?id=${id}">Người ${id.slice(-2)}</a></div>`;
@@ -94,6 +96,24 @@ const popupHtml=dark=>`<!doctype html><meta charset="utf-8"><html${dark?' class=
     let page=await open('https://www.facebook.com/messages/e2ee/t/777',pageHtml(false));
     await launchers(page).first().locator('button').click();await panel(page).locator('.tile .pick').first().click();await page.waitForTimeout(900);
     let sent=await page.evaluate(()=>window.__sent);assert.equal(sent.length,1);assert.equal(sent[0].threadId,'777');assert.equal(sent[0].surface,'facebook-messages');ok('facebook.com/messages/e2ee/t/777 => surface facebook-messages');
+    await page.context().close();
+    // lần gửi chưa rõ kết quả: không báo thất bại, giữ requestId, không cho gửi trùng, khôi phục khi mở lại Picker
+    page=await open('https://www.messenger.com/e2ee/t/90001',pageHtml(false));
+    await page.evaluate(()=>{window.__unknown=true;});
+    await launchers(page).first().locator('button').click();
+    const pu=panel(page).locator('.panel');await pu.waitFor();
+    await pu.locator('.tab[aria-label="Của tôi"]').click();await page.waitForTimeout(400);
+    await pu.locator('.tile .pick').first().click();await page.waitForTimeout(700);
+    let stUnknown=await pu.locator('.status').evaluate(e=>({text:e.textContent,tone:e.dataset.tone}));
+    assert.equal(stUnknown.tone,'warn',JSON.stringify(stUnknown));assert.match(stUnknown.text,/CÓ THỂ đã tới|chưa rõ|Chưa xác định/i);
+    const savedPending=await page.evaluate(()=>chrome.storage.local.get({pendingSend:null}));assert.ok(savedPending.pendingSend&&savedPending.pendingSend.requestId,'requestId must be kept');
+    await pu.locator('.tile .pick').first().click();await page.waitForTimeout(500);
+    assert.equal((await page.evaluate(()=>window.__sent)).length,1,'unknown job must block a second send of the same sticker');
+    await page.keyboard.press('Escape');await page.waitForTimeout(200);
+    await launchers(page).first().locator('button').click();await pu.waitFor();await page.waitForTimeout(500);
+    stUnknown=await pu.locator('.status').evaluate(e=>({text:e.textContent,tone:e.dataset.tone}));
+    assert.equal(stUnknown.tone,'warn',JSON.stringify(stUnknown));
+    ok('SEND_UNKNOWN is shown as a warning (not failure), keeps requestId, blocks duplicate resend and is restored when the Picker reopens');
     await page.context().close();
     // floating popups, two windows
     page=await open('https://www.facebook.com/',popupHtml(false));

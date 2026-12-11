@@ -8,6 +8,7 @@ async function assertCurrentBridge(){
   const info=(await bridge('/status')).bridge,expected=chrome.runtime.getManifest().version;
   if(!info?.version||info.version!==expected)throw coded('BRIDGE_STALE','Cầu nối đang chạy là bản '+(info?.version||'cũ (trước 0.9.2)')+(info?.pid?' (PID '+info.pid+')':'')+' nhưng extension là bản '+expected+'. Chưa gửi gì. Đóng cửa sổ cầu nối cũ rồi chạy lại start.bat.');
   if(info.nativeMismatch)throw coded('NATIVE_VERSION_MISMATCH',info.nativeMismatch+' Chưa gửi gì.');
+  if(info.nativeProblem)throw coded('NATIVE_INCOMPATIBLE',info.nativeProblem+' Chưa gửi gì.');
 }
 const bridge=async(path,method='GET',body)=>{
   if(SEND_PATHS.has(path))await assertCurrentBridge();
@@ -101,7 +102,7 @@ async function diagnose(){
   }
   try{
     const status=await bridge('/status');
-    report.bridge={reachable:true,paired:true,phase:status.phase,ready:status.ready,stage:status.stage,failure:status.failure,error:status.error,sendJob:status.sendJob||null};
+    report.bridge={reachable:true,paired:true,phase:status.phase,ready:status.ready,stage:status.stage,failure:status.failure,error:status.error,sendJob:status.sendJob||null,connectivity:status.connectivity||null,delivery:status.delivery||null,nativeProblem:status.bridge?.nativeProblem||null,native:status.bridge?.native||null};
     try{const d=await bridge('/diagnostics');report.bridge.environment=d.environment;report.bridge.log=d.log;}catch(error){report.bridge.diagnosticsError=error.message;}
   }catch(error){report.bridge={reachable:error.code!=='BRIDGE_UNREACHABLE',paired:error.code!=='BRIDGE_NOT_PAIRED',code:error.code||'UNKNOWN',error:error.message};}
   return report;

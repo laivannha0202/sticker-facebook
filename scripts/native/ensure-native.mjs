@@ -17,8 +17,10 @@ if(!existsSync(target))finish(false,'Chưa có '+target+'. Chạy: npm ci --pref
 const current=sha(target);
 if(current===lock.patched.sha256)finish(true,'messagix.dll đã vá đúng phiên bản (sha256 '+current.slice(0,16)+').');
 if(existsSync(cache)&&sha(cache)===lock.patched.sha256){
-  mkdirSync(dirname(target),{recursive:true});copyFileSync(cache,target);
+  mkdirSync(dirname(target),{recursive:true});
+  try{copyFileSync(cache,target);}
+  catch(error){finish(false,'Không ghi đè được messagix.dll ('+error.code+'): DLL đang được một cầu nối khác nạp. Dừng cầu nối (start.bat tự dừng bản cũ khi không đang gửi) rồi chạy lại.');}
   if(sha(target)!==lock.patched.sha256)finish(false,'Chép DLL đã vá nhưng băm không khớp.');
-  finish(true,'Đã khôi phục messagix.dll đã vá từ bridge/native (npm đã ghi đè bằng '+(current===lock.originalSha256?'DLL gốc 1.1.3':'DLL không rõ')+').');
+  finish(true,'Đã thay messagix.dll bằng bản đã vá từ bridge/native (DLL trước đó: '+(current===lock.originalSha256?'DLL gốc 1.1.3':current===lock.rollback?.sha256?'bản 0.9.4 MQTT':'không rõ')+').');
 }
 finish(false,'messagix.dll hiện tại KHÔNG phải bản đã vá (sha256 '+current.slice(0,16)+(current===lock.originalSha256?', là DLL gốc 1.1.3 sẽ lỗi E2EE_ICDC_ENDPOINT_REMOVED':'')+') và không có bản lưu hợp lệ tại bridge/native/messagix-patched.dll. Lấy bản đã vá (sha256 '+lock.patched.sha256.slice(0,16)+'…) từ bản phát hành hoặc dựng lại bằng '+lock.patched.build+' rồi đặt vào bridge/native/messagix-patched.dll.');

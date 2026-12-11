@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sticker Nhà Làm",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "description": "Thư viện sticker cá nhân cho Messenger web. Xử lý ảnh trên máy.",
   "permissions": [
     "storage",
