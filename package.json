@@ -1,12 +1,12 @@
 {
   "name": "messenger-custom-stickers",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "start": "node bridge/server.mjs",
-    "test": "node --test pixels.test.cjs worker.test.cjs chat-recipient.test.cjs"
+    "test": "node --test pixels.test.cjs worker.test.cjs chat-recipient.test.cjs library.test.cjs"
   },
   "engines": { "node": ">=22.12" }
 }

@@ -6,6 +6,8 @@ import {join, dirname} from 'node:path';
 import {Client} from 'meta-messenger.js';
 import {resolveRoute,messengerUserJid} from './routing.mjs';
 import {removeWithU2net,removeWithGrabcut,stopU2net} from './u2net.mjs';
+import {inspectWebP,encodeWebP,MAX_STICKER_BYTES} from './webp.mjs';
+import {SendGuard,ConfirmStore} from './sending.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
 mkdirSync(join(root,'private'),{recursive:true});
@@ -17,6 +19,11 @@ let lastError=null, connectionTimer=null;
 let diagnostic=null;
 let connectionStartedAt=null,connectionStep=null,timings=null;
 let lastSend=null;
+const guard=new SendGuard(),confirmations=new ConfirmStore();
+const logPath=join(root,'private','live-test-log.json');
+const GROUP_JID=/^\d{5,25}@g\.us$/;
+function appendLog(entry){let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}log.push(entry);writeFileSync(logPath,JSON.stringify(log.slice(-200),null,1));}
+const nameOf=async id=>{if(!client)return null;try{const info=await Promise.race([client.getUserInfo(BigInt(id)),new Promise(r=>{const t=setTimeout(()=>r(null),5000);t.unref();})]);return info?.name||null;}catch{return null;}};
 const routeNames=new Map();
 const candidates=new Map();
 let accountId=null;
@@ -31,7 +38,9 @@ function restoreRoutes(owner){
     const saved=JSON.parse(readFileSync(routesPath,'utf8'));
     if(saved.version!==1||saved.accountId!==owner||!Array.isArray(saved.routes))return;
     for(const route of saved.routes){
-      if(!/^\d{5,20}$/.test(route.recipientId)||route.chatJid!==messengerUserJid(route.recipientId))continue;
+      const direct=/^\d{5,20}$/.test(route.recipientId)&&route.chatJid===messengerUserJid(route.recipientId);
+      const group=/^\d{5,25}$/.test(route.recipientId)&&GROUP_JID.test(route.chatJid);
+      if(!direct&&!group)continue;
       threads.set(route.recipientId,route.chatJid);if(route.name)routeNames.set(route.recipientId,route.name);
     }
   }catch{}
@@ -45,12 +54,26 @@ const threads=new Map();
 export function validWebP(data){
   return data.length>=20&&data.toString('ascii',0,4)==='RIFF'&&data.toString('ascii',8,12)==='WEBP'&&data.readUInt32LE(4)===data.length-8;
 }
-async function body(req){
+async function body(req,limit=2_000_000){
   const chunks=[];let size=0;
-  for await(const chunk of req){size+=chunk.length;if(size>2_000_000)throw Error('Request too large');chunks.push(chunk);}
+  for await(const chunk of req){size+=chunk.length;if(size>limit)throw Error('Request too large');chunks.push(chunk);}
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 function authorized(req){const value=Buffer.from(req.headers.authorization||'');const expected=Buffer.from('Bearer '+key);return value.length===expected.length&&timingSafeEqual(value,expected);}
+async function deliver(route,data,requestId){
+  const fingerprint=SendGuard.fingerprint(route.chatJid,data);
+  const blocked=guard.begin(requestId,fingerprint);
+  if(blocked){if(lastSend)lastSend.stage='blocked-duplicate';return {status:409,error:blocked};}
+  sending=true;if(lastSend)lastSend.stage='sending';
+  try{
+    const result=await client.sendE2EESticker(route.chatJid,data,'image/webp');
+    threads.set(route.recipientId,route.chatJid);if(candidates.has(route.recipientId))routeNames.set(route.recipientId,candidates.get(route.recipientId));
+    saveRoutes();lastSend={...lastSend,stage:'submitted',messageId:result.messageId};return {messageId:result.messageId};
+  }catch{
+    // Không xóa dấu vết chống trùng: lỗi mạng có thể xảy ra sau khi Meta đã nhận tin.
+    if(lastSend)lastSend.stage='failed';return {status:502,error:'Thư viện E2EE báo gửi thất bại. Chưa xác nhận người nhận đã nhận sticker.'};
+  }finally{sending=false;guard.release();}
+}
 export const server=http.createServer(async(req,res)=>{
   const reply=(code,data)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
   if(req.headers.host!=='127.0.0.1:17839')return reply(403,{error:'Invalid host'});
@@ -127,26 +150,71 @@ export const server=http.createServer(async(req,res)=>{
       Promise.resolve().then(()=>session.connect()).catch(()=>releaseSession(session,'connection-error','Không khởi tạo được phiên Meta. Kiểm tra đăng nhập Facebook.'));
       return;
     }
+    if(req.method==='POST'&&req.url==='/encode'){
+      const input=await body(req,60_000_000);
+      try{const r=await encodeWebP({frames:input.frames,delays:input.delays,quality:input.quality,lossless:input.lossless===true,maxBytes:Math.min(Number(input.maxBytes)||MAX_STICKER_BYTES,MAX_STICKER_BYTES)});return reply(200,{webp:r.webp.toString('base64'),bytes:r.bytes,animated:r.animated,frames:r.frames,width:r.width,height:r.height,alpha:r.alpha,quality:r.quality});}
+      catch(error){return reply(422,{error:error.message});}
+    }
+    if(req.method==='GET'&&req.url==='/account'){
+      const name=ready&&accountId?await nameOf(accountId):null;
+      return reply(200,{ready,phase,accountId,name});
+    }
+    // Kiểm thử gửi thật: bước 1 chỉ chuẩn bị và trả về thông tin để người dùng đối chiếu, không gửi.
+    if(req.method==='POST'&&req.url==='/live-test/prepare'){
+      if(!ready)return reply(409,{error:'E2EE chưa sẵn sàng.'});
+      const {threadId,recipientId,webp}=await body(req);
+      const data=typeof webp==='string'?Buffer.from(webp,'base64'):null;
+      const info=data&&data.length<=MAX_STICKER_BYTES?inspectWebP(data):null;
+      if(!info)return reply(400,{error:'WebP không hợp lệ hoặc vượt 1 MB.'});
+      let route=resolveRoute(threads,typeof threadId==='string'?threadId:'',recipientId);
+      if(!route&&candidates.has(recipientId))route={recipientId,chatJid:messengerUserJid(recipientId)};
+      if(!route)return reply(409,{error:'Chưa xác định được người nhận. Chọn người nhận trước.'});
+      const fingerprint=SendGuard.fingerprint(route.chatJid,data);
+      const recipientName=routeNames.get(route.recipientId)||candidates.get(route.recipientId)||await nameOf(route.recipientId);
+      const accountName=await nameOf(accountId);
+      const preview={account:{id:accountId,name:accountName},recipient:{id:route.recipientId,name:recipientName,isSelf:route.recipientId===accountId,group:GROUP_JID.test(route.chatJid)},sticker:{bytes:info.bytes,animated:info.animated,alpha:info.alpha,width:info.width,height:info.height,frames:info.frames,sha256:fingerprint.slice(0,16)}};
+      const {token,expiresAt}=confirmations.create({route,data,preview});
+      return reply(200,{token,expiresAt,...preview});
+    }
+    if(req.method==='POST'&&req.url==='/live-test/send'){
+      if(!ready)return reply(409,{error:'E2EE chưa sẵn sàng.'});
+      const {token,requestId}=await body(req);
+      const planned=typeof token==='string'?confirmations.take(token):null;
+      if(!planned)return reply(409,{error:'Mã xác nhận hết hạn hoặc đã dùng. Chuẩn bị lại và xác nhận lại.'});
+      const result=await deliver(planned.route,planned.data,requestId||'live-'+token.slice(0,16));
+      if(result.error)return reply(result.status,{error:result.error});
+      const testId=randomBytes(8).toString('hex');
+      appendLog({testId,at:new Date().toISOString(),account:planned.preview.account.id,recipient:planned.preview.recipient.id,self:planned.preview.recipient.isSelf,sticker:planned.preview.sticker,messageId:result.messageId,verified:null});
+      return reply(200,{testId,messageId:result.messageId,...planned.preview});
+    }
+    // Bước 3: người dùng tự quan sát kết quả trên Messenger và ghi lại; không có kết quả tự suy diễn.
+    if(req.method==='POST'&&req.url==='/live-test/verify'){
+      const {testId,answers}=await body(req);
+      let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}
+      const entry=log.find(e=>e.testId===testId);
+      if(!entry)return reply(404,{error:'Không thấy lần thử này.'});
+      const keys=['inHistory','nativeSticker','animates','transparent','phone','browser'];
+      entry.verified={at:new Date().toISOString(),...Object.fromEntries(keys.filter(k=>['yes','no','na'].includes(answers?.[k])).map(k=>[k,answers[k]]))};
+      writeFileSync(logPath,JSON.stringify(log,null,1));
+      return reply(200,{recorded:true});
+    }
+    if(req.method==='GET'&&req.url==='/live-test/log'){
+      let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}
+      return reply(200,{log:log.slice(-20)});
+    }
     if(req.method==='POST'&&req.url==='/sticker'){
       if(!ready)return reply(409,{error:'E2EE is not ready. Connect first.'});
-      if(sending)return reply(409,{error:'A sticker is already being sent.'});
-      const {threadId,recipientId,webp}=await body(req);
+      const {threadId,recipientId,webp,requestId}=await body(req);
       if(typeof threadId!=='string'||!/^\d+$/.test(threadId)||typeof webp!=='string')return reply(400,{error:'Invalid sticker request'});
       let route=resolveRoute(threads,threadId,recipientId);
       if(!route&&candidates.has(recipientId))route={recipientId,chatJid:messengerUserJid(recipientId)};
       lastSend={at:new Date().toISOString(),threadId,recipientId:recipientId||null,stage:'received'};
       if(!route){lastSend.stage='blocked-no-route';return reply(409,{error:'Chưa xác định được người nhận E2EE. Bấm Chọn người nhận E2EE và chọn đúng người; ID trên URL có thể khác ID người nhận.'});}
       const data=Buffer.from(webp,'base64');
-      if(data.length>1_000_000||!validWebP(data))return reply(400,{error:'Invalid WebP'});
-      sending=true;
-      lastSend.stage='sending';
-      try{
-        const result=await client.sendE2EESticker(route.chatJid,data,'image/webp');
-        threads.set(route.recipientId,route.chatJid);if(candidates.has(route.recipientId))routeNames.set(route.recipientId,candidates.get(route.recipientId));
-        saveRoutes();lastSend={...lastSend,stage:'submitted',messageId:result.messageId};return reply(200,{messageId:result.messageId});
-      }
-      catch{lastSend.stage='failed';return reply(502,{error:'Thư viện E2EE báo gửi thất bại. Chưa xác nhận người nhận đã nhận sticker.'});}
-      finally{sending=false;}
+      if(data.length>MAX_STICKER_BYTES||!inspectWebP(data))return reply(400,{error:'Invalid WebP'});
+      const result=await deliver(route,data,requestId);
+      if(result.error)return reply(result.status,{error:result.error});
+      return reply(200,{messageId:result.messageId});
     }
     reply(404,{error:'Not found'});
   }catch{reply(500,{error:'Bridge operation failed. No automatic retry was made.'});}

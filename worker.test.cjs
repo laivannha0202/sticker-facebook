@@ -45,3 +45,26 @@ test('unchanged active chat can submit the explicitly selected recipient',async(
  const result=await h.send('bridge-sticker',{id:'test',tab:{id:1,url:'https://www.messenger.com/e2ee/t/123'}},{threadId:'123',recipientId:'10001',webp:'unused'});
  assert.equal(result.ok,true);assert.equal(h.sends(),1);
 });
+test('facebook.com/messages thread is accepted like messenger.com',async()=>{
+ const h=harness({ready:true,currentUrl:'https://www.facebook.com/messages/e2ee/t/123'});
+ const result=await h.send('bridge-sticker',{id:'test',tab:{id:1,url:'https://www.facebook.com/messages/e2ee/t/123'}},{threadId:'123',recipientId:'10001',webp:'unused'});
+ assert.equal(result.ok,true);assert.equal(h.sends(),1);
+});
+test('floating Facebook chat needs a verified recipient and is refused elsewhere',async()=>{
+ const popup={id:'test',tab:{id:1,url:'https://www.facebook.com/'}};
+ const ok=harness({ready:true,currentUrl:'https://www.facebook.com/'});
+ assert.equal((await ok.send('bridge-sticker',popup,{threadId:null,surface:'facebook-popup',recipientId:'10001',webp:'x'})).ok,true);
+ const missing=harness({ready:true,currentUrl:'https://www.facebook.com/'});
+ assert.equal((await missing.send('bridge-sticker',popup,{threadId:null,surface:'facebook-popup',webp:'x'})).ok,false);
+ assert.equal(missing.sends(),0);
+ const wrongSurface=harness({ready:true,currentUrl:'https://www.facebook.com/'});
+ assert.equal((await wrongSurface.send('bridge-sticker',popup,{threadId:null,surface:'messenger-web',recipientId:'10001',webp:'x'})).ok,false);
+ const messenger=harness({ready:true,currentUrl:'https://www.messenger.com/'});
+ assert.equal((await messenger.send('bridge-sticker',{id:'test',tab:{id:1,url:'https://www.messenger.com/'}},{threadId:null,surface:'facebook-popup',recipientId:'10001',webp:'x'})).ok,false);
+});
+test('bridge-call is reserved for extension pages and an allowlist of paths',async()=>{
+ const h=harness({ready:true});
+ assert.equal((await h.send('bridge-call',{id:'test',url:'https://www.facebook.com/',tab:{id:1}},{path:'/encode',method:'POST',body:{}})).ok,false);
+ assert.equal((await h.send('bridge-call',undefined,{path:'/connect',method:'POST',body:{}})).ok,false);
+ assert.equal((await h.send('bridge-call',undefined,{path:'/encode',method:'POST',body:{}})).ok,true);
+});

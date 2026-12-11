@@ -1,8 +1,12 @@
 importScripts('bridge-config.js');
 const bridge=async(path,method='GET',body)=>{
-  const response=await fetch('http://127.0.0.1:17839'+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'?95000:path==='/sticker'?60000:10000)});
+  const response=await fetch('http://127.0.0.1:17839'+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'||path==='/encode'?120000:path==='/sticker'||path==='/live-test/send'?60000:10000)});
   const data=await response.json();if(!response.ok)throw Error(data.error||'Bridge error');return data;
 };
+const CHAT_HOSTS=['www.messenger.com','messenger.com','www.facebook.com','facebook.com'];
+// /t/<id>, /e2ee/t/<id>, /messages/t/<id>, /messages/e2ee/t/<id>
+const threadFromPath=pathname=>pathname.match(/^\/(?:messages\/)?(?:e2ee\/)?t\/(\d+)/)?.[1];
+const EXTENSION_PAGE_PATHS=new Set(['/status','/account','/routes','/encode','/remove-background','/live-test/prepare','/live-test/send','/live-test/verify','/live-test/log']);
 let connecting=null,lastAttempt=0,lastState=null;
 async function ensureConnected(force=false){
   if(connecting)return connecting;
@@ -55,21 +59,35 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     if(msg.type==='bridge-resolve-chat'){
       const tab=sender.tab&&await chrome.tabs.get(sender.tab.id);
       const url=tab?.url&&new URL(tab.url);
-      if(!url||!['www.messenger.com','messenger.com'].includes(url.hostname)||url.pathname.match(/^\/(?:e2ee\/)?t\/(\d+)/)?.[1]!==msg.threadId)throw Error('Khung chat đã thay đổi.');
+      if(!url||!CHAT_HOSTS.includes(url.hostname))throw Error('Khung chat đã thay đổi.');
+      // Cửa sổ chat nổi trên facebook.com không có thread trong URL: không ràng buộc thread.
+      if(msg.threadId&&threadFromPath(url.pathname)!==msg.threadId)throw Error('Khung chat đã thay đổi.');
       return bridge('/resolve-chat','POST',{identity:msg.identity});
     }
     if(msg.type==='bridge-connect'){
       if(sender.url!==chrome.runtime.getURL('options.html'))throw Error('Connect through extension settings.');
       return ensureConnected(true);
     }
+    if(msg.type==='bridge-call'){
+      if(!sender.url?.startsWith(chrome.runtime.getURL('')))throw Error('Chỉ trang của extension được gọi cầu nối.');
+      if(!EXTENSION_PAGE_PATHS.has(msg.path))throw Error('Đường dẫn cầu nối không được phép.');
+      return bridge(msg.path,msg.method==='POST'?'POST':'GET',msg.body);
+    }
     if(msg.type==='bridge-sticker'){
       if(!sender.tab?.url)throw Error('No chat tab');
-      const url=new URL(sender.tab.url),thread=url.pathname.match(/^\/(?:e2ee\/)?t\/(\d+)/)?.[1];
-      if(!['www.messenger.com','messenger.com'].includes(url.hostname)||thread!==msg.threadId)throw Error('Conversation changed. Select the sticker again.');
+      const url=new URL(sender.tab.url),thread=threadFromPath(url.pathname);
+      if(!CHAT_HOSTS.includes(url.hostname))throw Error('Trang này không phải Messenger/Facebook.');
       const currentTab=await chrome.tabs.get(sender.tab.id);
       const latestUrl=new URL(currentTab.url);
       if(latestUrl.origin!==url.origin||latestUrl.pathname!==url.pathname)throw Error('Khung chat đã thay đổi. Chưa gửi sticker; hãy chọn lại trong chat hiện tại.');
-      try{return await bridge('/sticker','POST',{threadId:thread,recipientId:msg.recipientId,webp:msg.webp});}
+      let threadId=msg.threadId;
+      if(threadId){if(thread!==threadId)throw Error('Conversation changed. Select the sticker again.');}
+      else{
+        // Cửa sổ chat nổi: không có thread trong URL, người nhận phải do content script xác minh từ hồ sơ trong cửa sổ đó.
+        if(!['facebook.com','www.facebook.com'].includes(url.hostname)||msg.surface!=='facebook-popup'||!/^\d{5,20}$/.test(msg.recipientId||''))throw Error('Chưa xác định được khung chat. Chưa gửi sticker.');
+        threadId=msg.recipientId;
+      }
+      try{return await bridge('/sticker','POST',{threadId,recipientId:msg.recipientId,webp:msg.webp,requestId:msg.requestId});}
       catch(error){
         if(error.message==='E2EE is not ready. Connect first.'){
           const connection=await ensureConnected(true);

@@ -37,3 +37,14 @@ test('diagnostics retain only cookie presence, never cookie values',async()=>{
  const status=await request('/status');assert.equal(status.data.diagnostic.sources[0].hasSession,false);
  assert.equal(JSON.stringify(status.data).includes('DO-NOT-RETAIN'),false);
 });
+test('encode builds a valid animated WebP and rejects non-PNG frames',async()=>{
+ const sharp=(await import('sharp')).default;
+ const png=async r=>'data:image/png;base64,'+(await sharp({create:{width:32,height:32,channels:4,background:{r,g:0,b:0,alpha:0.4}}}).png().toBuffer()).toString('base64');
+ const ok=await request('/encode',{method:'POST',body:{frames:[await png(255),await png(100)],delays:[60,60]}});
+ assert.equal(ok.status,200);assert.equal(ok.data.animated,true);assert.equal(ok.data.frames,2);assert.equal(ok.data.alpha,true);
+ assert.equal((await request('/encode',{method:'POST',body:{frames:['data:image/jpeg;base64,AAAA']}})).status,422);
+});
+test('live test cannot send without a prepared one-time confirmation',async()=>{
+ assert.equal((await request('/live-test/send',{method:'POST',body:{token:'x'}})).status,409);
+ assert.equal((await request('/live-test/prepare',{method:'POST',body:{recipientId:'1',webp:''}})).status,409);
+});
