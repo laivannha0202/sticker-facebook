@@ -151,7 +151,7 @@
       catch(e){
         if(e.code==='SEND_RESPONSE_TIMEOUT'){
           // Giữ nguyên requestId và chỉ hỏi trạng thái; tuyệt đối không gửi mới.
-          try{job=await ask({type:'bridge-send-status',requestId});}catch{job={requestId,stage:'unknown',message:'Không rõ cầu nối đã nhận lệnh gửi hay chưa.'};}
+          try{job=await ask({type:'bridge-send-status',requestId});}catch(e2){job=e2.code==='SEND_JOB_NOT_FOUND'?{requestId,stage:'failed',code:'NOT_RECEIVED',message:'Cầu nối chưa tạo lần gửi này (không có requestId trong kho job): lệnh chưa được thực hiện.'}:{requestId,stage:'unknown',message:'Không hỏi được trạng thái từ cầu nối ('+(e2.code||'?')+'): chưa rõ lệnh gửi đã được thực hiện hay chưa.'};}
         }else throw e;
       }
       sent.testId=job.testId||sent.testId;

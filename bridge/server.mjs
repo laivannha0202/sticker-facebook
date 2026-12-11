@@ -17,6 +17,8 @@ mkdirSync(join(root,'private'),{recursive:true});
 const keyPath=join(root,'private','pairing-key');
 if(!existsSync(keyPath))writeFileSync(keyPath,randomBytes(32).toString('hex'));
 const key=readFileSync(keyPath,'utf8').trim();
+const bridgeVersion=(()=>{for(const p of [join(root,'package.json'),join(root,'..','package.json')]){try{const v=JSON.parse(readFileSync(p,'utf8')).version;if(v)return v;}catch{}}return null;})();
+const bridgeStartedAt=new Date().toISOString();
 let client=null, ready=false, phase='disconnected';
 let lastError=null, connectionTimer=null;
 let diagnostic=null;
@@ -118,7 +120,7 @@ export const server=http.createServer(async(req,res)=>{
       try{const result=await (method==='grabcut'?removeWithGrabcut(image,rect,strokes):removeWithU2net(image));return reply(200,{image:'data:image/png;base64,'+result.png,elapsedMs:result.elapsedMs});}
       catch(error){return reply(422,{error:error.message});}
     }
-    if(req.method==='GET'&&req.url==='/status')return reply(200,{phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:jobs.latest(),threads:[...threads.keys()]});
+    if(req.method==='GET'&&req.url==='/status')return reply(200,{bridge:{version:bridgeVersion,pid:process.pid,startedAt:bridgeStartedAt,nativeMismatch:nativeMismatch()},phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:jobs.latest(),threads:[...threads.keys()]});
     if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,environment:environmentReport({libDir,devicePath}),log:dlog.list()});
     if(req.method==='POST'&&req.url==='/disconnect'){
       const session=client;

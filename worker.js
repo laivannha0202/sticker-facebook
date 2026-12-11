@@ -2,7 +2,16 @@ importScripts('bridge-config.js');
 const BRIDGE_URL='http://127.0.0.1:17839';
 const coded=(code,message)=>Object.assign(Error(message),{code});
 const SEND_PATHS=new Set(['/sticker','/live-test/send']);
+// Cầu nối cũ còn chạy (start.bat từng thoát vì "đã chạy sẵn") không có hàng đợi gửi nên mọi lần gửi đều treo: chặn trước khi gửi.
+let bridgeVerifiedAt=0;
+async function assertCurrentBridge(){
+  if(Date.now()-bridgeVerifiedAt<30000)return;
+  const info=(await bridge('/status')).bridge,expected=chrome.runtime.getManifest().version;
+  if(!info?.version||info.version!==expected)throw coded('BRIDGE_STALE','Cầu nối đang chạy là bản '+(info?.version||'cũ (trước 0.9.2)')+(info?.pid?' (PID '+info.pid+')':'')+' nhưng extension là bản '+expected+'. Chưa gửi gì. Đóng cửa sổ cầu nối cũ rồi chạy lại start.bat.');
+  bridgeVerifiedAt=Date.now();
+}
 const bridge=async(path,method='GET',body)=>{
+  if(SEND_PATHS.has(path))await assertCurrentBridge();
   let response;
   try{
     response=await fetch(BRIDGE_URL+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'||path==='/encode'?120000:SEND_PATHS.has(path)?20000:10000)});

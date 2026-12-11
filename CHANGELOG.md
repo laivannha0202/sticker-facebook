@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.3
+
+- Nguyên nhân gốc lỗi "Không rõ cầu nối đã nhận lệnh gửi hay chưa (mã 37c20f1a)": tiến trình cầu nối PID 25876 chạy từ 19:26 là bản CŨ trước 0.9.2 (`/status` không có `sendJob`, không có `bridge/private/send-jobs.json`), vì `start.bat` thấy cổng 17839 đang nghe thì báo "đã chạy sẵn" và thoát. Bản cũ gọi native đồng bộ nên treo, và không có `/send-status` nên không tra được mã yêu cầu.
+- `/status` có `bridge:{version,pid,startedAt,nativeMismatch}`; extension từ chối gửi (`BRIDGE_STALE`, chưa gửi gì) khi phiên bản cầu nối khác phiên bản extension.
+- `start.bat` gọi `scripts/stale-bridge.mjs`: cầu nối cũ (chỉ khi đúng là `bridge\server.mjs`) bị dừng rồi khởi động bản mới.
+- Trang gửi thử phân biệt "cầu nối chưa tạo job" (`NOT_RECEIVED`, chắc chắn chưa gửi) với "không hỏi được trạng thái" (chưa rõ).
+
 ## 0.9.2
 
 - Sửa gốc lỗi timeout khi gửi: gọi native ngoài luồng chính (koffi async), send job + `/send-status` + `/send-resolve`, trạng thái preparing/pending/sending/submitted/failed/unknown/verified, không tự gửi lại, khóa chống trùng giữ khi kết quả chưa rõ, lưu job qua khởi động lại.
