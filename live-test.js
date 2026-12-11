@@ -97,9 +97,10 @@
       const data=await call('/live-test/prepare','POST',{recipientId:recipient.recipientId,threadId:recipient.recipientId,webp:prepared.base64});
       plan={...data,accountId:checked.accountId};
       const rows=[['Tài khoản gửi',data.account.name+' — ID '+data.account.id],['Người nhận',(data.recipient.name||'(chưa lấy được tên)')+' — ID '+data.recipient.id+(data.recipient.isSelf?' (chính bạn)':'')+(data.recipient.group?' (nhóm)':'')],['Sticker',name],['Chuẩn bị',KIND[prepared.kind]],['Định dạng',(data.sticker.animated?'WebP động, '+data.sticker.frames+' khung':'WebP tĩnh')+', '+data.sticker.width+'×'+data.sticker.height+', '+data.sticker.bytes+' byte, '+(data.sticker.alpha?'có kênh trong suốt':'KHÔNG có kênh trong suốt')],['Dấu vân tay',data.sticker.sha256]];
+      if(data.warnings?.length)rows.push(['Cảnh báo',data.warnings.join(' | ')]);
       $('lt-table').replaceChildren(...rows.map(([k,v])=>{const tr=document.createElement('tr'),a=document.createElement('th'),b=document.createElement('td');a.textContent=k;b.textContent=v;a.style.textAlign='left';tr.append(a,b);return tr;}));
       $('lt-image').src='data:image/webp;base64,'+prepared.base64;$('lt-review').hidden=false;
-      status('Chưa gửi gì. Mã xác nhận hết hạn sau 2 phút và chỉ dùng được cho đúng tài khoản này.');
+      status((data.warnings?.length?'Chưa xác minh hỗ trợ: '+data.warnings.map(w=>w.split(':')[0]).join(', ')+'. ':'')+'Chưa gửi gì. Mã xác nhận hết hạn sau 2 phút và chỉ dùng được cho đúng tài khoản này.');
     }catch(e){status('Không chuẩn bị được: '+e.message);}
   };
   $('lt-confirm').onchange=()=>{$('lt-send').disabled=!$('lt-confirm').checked||!plan;};
@@ -151,7 +152,7 @@
       catch(e){
         if(e.code==='SEND_RESPONSE_TIMEOUT'){
           // Giữ nguyên requestId và chỉ hỏi trạng thái; tuyệt đối không gửi mới.
-          try{job=await ask({type:'bridge-send-status',requestId});}catch(e2){job=e2.code==='SEND_JOB_NOT_FOUND'?{requestId,stage:'failed',code:'NOT_RECEIVED',message:'Cầu nối chưa tạo lần gửi này (không có requestId trong kho job): lệnh chưa được thực hiện.'}:{requestId,stage:'unknown',message:'Không hỏi được trạng thái từ cầu nối ('+(e2.code||'?')+'): chưa rõ lệnh gửi đã được thực hiện hay chưa.'};}
+          try{job=await ask({type:'bridge-send-status',requestId});}catch(e2){job={requestId,stage:'unknown',message:e2.code==='SEND_JOB_NOT_FOUND'?'Cầu nối không có requestId này trong kho job. Chưa thể kết luận lệnh chưa được nhận (bridge có thể đã khởi động lại, kho job lỗi ghi, hoặc lệnh đến muộn). Kiểm tra cuộc trò chuyện.':'Không hỏi được trạng thái từ cầu nối ('+(e2.code||'?')+'): chưa rõ lệnh gửi đã được thực hiện hay chưa.'};}
         }else throw e;
       }
       sent.testId=job.testId||sent.testId;
@@ -167,9 +168,10 @@
   $('lt-record').onclick=async()=>{
     const answers={};for(const key of ['inHistory','nativeSticker','animates','transparent','browser','phone'])answers[key]=document.querySelector('input[name="q-'+key+'"]:checked')?.value||'na';
     try{
-      if(sent?.requestId&&sent.stage==='submitted'&&answers.inHistory==='yes')await call('/send-resolve','POST',{requestId:sent.requestId,outcome:'seen'});
-      if(sent?.testId)await call('/live-test/verify','POST',{testId:sent.testId,answers});
+      if(!sent?.testId){status('KHÔNG lưu được: lần gửi này không có bản ghi kiểm thử (testId) trong bridge. Kết quả của bạn chưa được ghi ở đâu cả.');return;}
+      if(sent.requestId&&sent.stage==='submitted'&&answers.inHistory==='yes')await call('/send-resolve','POST',{requestId:sent.requestId,outcome:'seen'});
+      await call('/live-test/verify','POST',{testId:sent.testId,answers});
       status('Đã ghi vào bridge/private/live-test-log.json: '+JSON.stringify(answers));
-    }catch(e){status(e.message);}
+    }catch(e){status('Chưa lưu được kết quả: '+e.message);}
   };
 })();

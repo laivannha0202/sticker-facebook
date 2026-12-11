@@ -3,12 +3,11 @@ const BRIDGE_URL='http://127.0.0.1:17839';
 const coded=(code,message)=>Object.assign(Error(message),{code});
 const SEND_PATHS=new Set(['/sticker','/live-test/send']);
 // Cầu nối cũ còn chạy (start.bat từng thoát vì "đã chạy sẵn") không có hàng đợi gửi nên mọi lần gửi đều treo: chặn trước khi gửi.
-let bridgeVerifiedAt=0;
+// Không cache: tiến trình bridge có thể đã đổi (restart/bản cũ) giữa hai lần gửi; /status là gọi loopback rẻ.
 async function assertCurrentBridge(){
-  if(Date.now()-bridgeVerifiedAt<30000)return;
   const info=(await bridge('/status')).bridge,expected=chrome.runtime.getManifest().version;
   if(!info?.version||info.version!==expected)throw coded('BRIDGE_STALE','Cầu nối đang chạy là bản '+(info?.version||'cũ (trước 0.9.2)')+(info?.pid?' (PID '+info.pid+')':'')+' nhưng extension là bản '+expected+'. Chưa gửi gì. Đóng cửa sổ cầu nối cũ rồi chạy lại start.bat.');
-  bridgeVerifiedAt=Date.now();
+  if(info.nativeMismatch)throw coded('NATIVE_VERSION_MISMATCH',info.nativeMismatch+' Chưa gửi gì.');
 }
 const bridge=async(path,method='GET',body)=>{
   if(SEND_PATHS.has(path))await assertCurrentBridge();

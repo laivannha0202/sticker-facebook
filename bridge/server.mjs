@@ -7,7 +7,7 @@ import {Client} from 'meta-messenger.js';
 import {resolveRoute,messengerUserJid} from './routing.mjs';
 import {removeWithU2net,removeWithGrabcut,stopU2net} from './u2net.mjs';
 import {inspectWebP,encodeWebP,MAX_STICKER_BYTES} from './webp.mjs';
-import {SendJobs,ConfirmStore,fingerprintOf} from './sending.mjs';
+import {SendJobs,ConfirmStore,fingerprintOf,writeFileAtomic} from './sending.mjs';
 import {createHash} from 'node:crypto';
 import {createNativeCaller,sendStickerAsync} from './native-send.mjs';
 import {describeFailure,DiagnosticLog,environmentReport,STAGES} from './diagnostics.mjs';
@@ -34,7 +34,7 @@ const jobs=new SendJobs({
   file:join(root,'private','send-jobs.json'),
   nativeTimeoutMs:Number(process.env.STICKER_NATIVE_TIMEOUT_MS)||90_000,
   log:(job,stage)=>dlog.add('info','send',job.requestId.slice(0,8)+' '+stage+' +'+(job.updatedAt-job.createdAt)+'ms'+(job.code?' '+job.code:'')),
-  classify:error=>{const f=describeFailure('send',error);return {code:f.code,message:f.message,hint:f.hint};}
+  classify:error=>{const f=describeFailure('send',error);return {code:f.code,message:f.message,hint:f.hint,outcome:f.outcome};}
 });
 const nativeFile=join(libDir,'build',process.platform==='win32'?'messagix.dll':process.platform==='darwin'?'messagix.dylib':'messagix.so');
 // DLL native phải đúng bản đã vá (native-lock.json); npm có thể đã ghi đè bằng DLL gốc lỗi thời.
@@ -59,11 +59,12 @@ export const sendNative=(session,chatJid,data)=>{
 };
 const logPath=join(root,'private','live-test-log.json');
 const GROUP_JID=/^\d{5,25}@g\.us$/;
-function appendLog(entry){let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}log.push(entry);writeFileSync(logPath,JSON.stringify(log.slice(-200),null,1));}
+function readLog(){try{return JSON.parse(readFileSync(logPath,'utf8'));}catch(error){if(error.code==='ENOENT')return [];throw Error('live-test-log.json không đọc được: '+error.message);}}
+function appendLog(entry){const log=readLog();log.push(entry);writeFileAtomic(logPath,JSON.stringify(log.slice(-200),null,1));}
 const nameOf=async id=>{if(!client)return null;try{const info=await Promise.race([client.getUserInfo(BigInt(id)),new Promise(r=>{const t=setTimeout(()=>r(null),5000);t.unref();})]);return info?.name||null;}catch{return null;}};
 const routeNames=new Map();
 const candidates=new Map();
-let accountId=null;
+let accountId=null,generation=0;
 const routesPath=join(root,'private','routes.json');
 function saveRoutes(){
   if(!accountId)return;
@@ -84,8 +85,11 @@ function restoreRoutes(owner){
 }
 async function releaseSession(session,nextPhase,error=null,why=null){
   if(client!==session)return;
+  generation++;
   clearTimeout(connectionTimer);ready=false;phase=nextPhase;lastError=error;client=null;threads.clear();confirmations.clear();
   if(why){failure=why;failedAtMs=Date.now()-(connectionStartedAt||Date.now());}
+  // Không đóng client khi lời gọi native chưa kết thúc (handle phải còn hợp lệ suốt lời gọi).
+  if(!await jobs.idle(15000))dlog.add('warn','release-busy','Đóng client khi lời gọi gửi native vẫn chạy sau 15 giây; lần gửi đó ở trạng thái chưa xác định.');
   try{await session.disconnect();}catch{}
 }
 const threads=new Map();
@@ -101,11 +105,15 @@ function authorized(req){const value=Buffer.from(req.headers.authorization||'');
 const SETTLE_WAIT_MS=Number(process.env.STICKER_SETTLE_WAIT_MS)||6000;
 // Bắt đầu một lần gửi; trả trạng thái job (có thể còn 'sending'). Client hỏi tiếp bằng /send-status, KHÔNG gửi lại.
 async function deliver(route,data,requestId){
-  const session=client;
-  const started=jobs.start({requestId,fingerprint:fingerprintOf(route.chatJid,data),recipientId:route.recipientId,send:async()=>{
+  const session=client,gen=generation,owner=accountId;
+  const started=jobs.start({requestId,fingerprint:fingerprintOf(route.chatJid,data),recipientId:route.recipientId,accountId:owner,generation:gen,send:async()=>{
     const result=await sendNative(session,route.chatJid,data);
-    threads.set(route.recipientId,route.chatJid);if(candidates.has(route.recipientId))routeNames.set(route.recipientId,candidates.get(route.recipientId));
-    saveRoutes();return result;
+    // Callback của phiên cũ không được ghi route vào phiên/tài khoản mới.
+    if(client===session&&generation===gen&&accountId===owner){
+      threads.set(route.recipientId,route.chatJid);if(candidates.has(route.recipientId))routeNames.set(route.recipientId,candidates.get(route.recipientId));
+      try{saveRoutes();}catch{}
+    }
+    return result;
   }});
   if(started.rejected){const {status,code,error,job}=started.rejected;return {status,code,error,job};}
   return {status:200,job:await jobs.settle(started.job.requestId,SETTLE_WAIT_MS)};
@@ -120,17 +128,24 @@ export const server=http.createServer(async(req,res)=>{
       try{const result=await (method==='grabcut'?removeWithGrabcut(image,rect,strokes):removeWithU2net(image));return reply(200,{image:'data:image/png;base64,'+result.png,elapsedMs:result.elapsedMs});}
       catch(error){return reply(422,{error:error.message});}
     }
-    if(req.method==='GET'&&req.url==='/status')return reply(200,{bridge:{version:bridgeVersion,pid:process.pid,startedAt:bridgeStartedAt,nativeMismatch:nativeMismatch()},phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:jobs.latest(),threads:[...threads.keys()]});
-    if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,environment:environmentReport({libDir,devicePath}),log:dlog.list()});
+    if(req.method==='GET'&&req.url==='/status')return reply(200,{bridge:{version:bridgeVersion,pid:process.pid,startedAt:bridgeStartedAt,nativeMismatch:nativeMismatch()},phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:jobs.latest(),nativeBusy:!!jobs.active(),jobStore:{loadError:jobs.loadError,persistError:jobs.persistError||null},threads:[...threads.keys()]});
+    if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,environment:environmentReport({libDir,devicePath}),jobs:{loadError:jobs.loadError,persistError:jobs.persistError||null,nativeBusy:!!jobs.active()},log:dlog.list()});
     if(req.method==='POST'&&req.url==='/disconnect'){
       const session=client;
       if(session){dlog.add('info','disconnect','Người dùng yêu cầu ngắt kết nối');await releaseSession(session,'disconnected');}
       failure=null;connectionStage=null;connectionStep=null;
       return reply(200,{phase,ready});
     }
+    if(req.method==='POST'&&req.url==='/shutdown'){
+      // Tắt êm cho start.bat: từ chối khi còn lời gọi gửi native để không mất trạng thái chống trùng.
+      if(jobs.active())return reply(409,{error:'Đang có lời gọi gửi native chưa kết thúc.',code:'SEND_BUSY'});
+      reply(200,{closing:true});
+      setTimeout(async()=>{try{await client?.disconnect();}catch{}stopU2net();server.close();process.exit(0);},200);
+      return;
+    }
     if(req.method==='GET'&&req.url.startsWith('/send-status?')){
       const job=jobs.get(new URL(req.url,'http://127.0.0.1').searchParams.get('id')||'');
-      return job?reply(200,job):reply(404,{error:'Không thấy lần gửi này (bridge có thể đã khởi động lại).',code:'SEND_JOB_NOT_FOUND'});
+      return job?reply(200,job):reply(404,{error:'Không thấy lần gửi này trong kho job'+(jobs.loadError?' (kho job không đọc được: '+jobs.loadError+')':'')+'. Chưa thể kết luận lệnh gửi chưa được nhận: bridge có thể đã khởi động lại hoặc lệnh đến muộn.',code:'SEND_JOB_NOT_FOUND'});
     }
     if(req.method==='POST'&&req.url==='/send-resolve'){
       const {requestId,outcome}=await body(req);
@@ -244,7 +259,11 @@ export const server=http.createServer(async(req,res)=>{
       const fingerprint=fingerprintOf(route.chatJid,data);
       const recipientName=routeNames.get(route.recipientId)||candidates.get(route.recipientId)||await nameOf(route.recipientId);
       const accountName=await nameOf(accountId);
-      const preview={account:{id:accountId,name:accountName},recipient:{id:route.recipientId,name:recipientName,isSelf:route.recipientId===accountId,group:GROUP_JID.test(route.chatJid)},sticker:{bytes:info.bytes,animated:info.animated,alpha:info.alpha,width:info.width,height:info.height,frames:info.frames,sha256:fingerprint.slice(0,16)}};
+      const routeVerified=threads.has(route.recipientId),isSelf=route.recipientId===accountId;
+      const warnings=[];
+      if(isSelf)warnings.push('SELF_CHAT_UNVERIFIED: chưa có bằng chứng thư viện native hỗ trợ gửi E2EE cho chính tài khoản đang đăng nhập (lần thử 8918a5a1 gửi cho chính mình và không nhận được ack). Nên chọn một người nhận khác đã đồng ý.');
+      if(!routeVerified)warnings.push('ROUTE_UNVERIFIED: route chỉ lấy từ tra cứu ID người dùng, chưa từng thấy trong cuộc trò chuyện E2EE nào; chưa chứng minh gửi được.');
+      const preview={warnings,routeVerified,account:{id:accountId,name:accountName},recipient:{id:route.recipientId,name:recipientName,isSelf,group:GROUP_JID.test(route.chatJid)},sticker:{bytes:info.bytes,animated:info.animated,alpha:info.alpha,width:info.width,height:info.height,frames:info.frames,sha256:fingerprint.slice(0,16)}};
       const {token,expiresAt}=confirmations.create({route,data,preview,accountId});
       return reply(200,{token,expiresAt,...preview});
     }
@@ -257,23 +276,26 @@ export const server=http.createServer(async(req,res)=>{
       const result=await deliver(planned.route,planned.data,requestId||'live-'+token.slice(0,16));
       if(result.error)return reply(result.status,{error:result.error,code:result.code,job:result.job});
       const testId=randomBytes(8).toString('hex');
-      appendLog({testId,requestId:result.job.requestId,at:new Date().toISOString(),account:planned.preview.account.id,recipient:planned.preview.recipient.id,self:planned.preview.recipient.isSelf,sticker:planned.preview.sticker,stage:result.job.stage,messageId:result.job.messageId||null,verified:null});
-      return reply(200,{testId,...result.job,...planned.preview});
+      let logged=true;
+      try{appendLog({testId,requestId:result.job.requestId,at:new Date().toISOString(),account:planned.preview.account.id,recipient:planned.preview.recipient.id,self:planned.preview.recipient.isSelf,sticker:planned.preview.sticker,stage:result.job.stage,messageId:result.job.messageId||null,verified:null});}catch{logged=false;}
+      return reply(200,{testId:logged?testId:null,logged,...result.job,...planned.preview});
     }
     // Bước 3: người dùng tự quan sát kết quả trên Messenger và ghi lại; không có kết quả tự suy diễn.
     if(req.method==='POST'&&req.url==='/live-test/verify'){
       const {testId,answers}=await body(req);
-      let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}
+      if(typeof testId!=='string'||!testId)return reply(400,{error:'Thiếu testId: không có bản ghi kiểm thử để lưu kết quả.',code:'TEST_ID_MISSING'});
+      let log;try{log=readLog();}catch(error){return reply(500,{error:error.message,code:'LOG_UNREADABLE'});}
       const entry=log.find(e=>e.testId===testId);
-      if(!entry)return reply(404,{error:'Không thấy lần thử này.'});
+      if(!entry)return reply(404,{error:'Không thấy lần thử này.',code:'TEST_NOT_FOUND'});
+      const job=jobs.get(entry.requestId);if(job){entry.stage=job.stage;entry.code=job.code||null;entry.outcome=job.outcome||null;}
       const keys=['inHistory','nativeSticker','animates','transparent','phone','browser'];
       entry.verified={at:new Date().toISOString(),...Object.fromEntries(keys.filter(k=>['yes','no','na'].includes(answers?.[k])).map(k=>[k,answers[k]]))};
-      writeFileSync(logPath,JSON.stringify(log,null,1));
-      return reply(200,{recorded:true});
+      try{writeFileAtomic(logPath,JSON.stringify(log,null,1));}catch(error){return reply(500,{error:'Không ghi được log: '+error.message,code:'LOG_WRITE_FAILED'});}
+      return reply(200,{recorded:true,testId,stage:entry.stage});
     }
     if(req.method==='GET'&&req.url==='/live-test/log'){
-      let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}
-      return reply(200,{log:log.slice(-20)});
+      let log;try{log=readLog();}catch(error){return reply(500,{error:error.message,code:'LOG_UNREADABLE'});}
+      return reply(200,{log:log.slice(-20).map(e=>{const j=jobs.get(e.requestId);return j?{...e,stage:j.stage,code:j.code||null}:e;})});
     }
     if(req.method==='POST'&&req.url==='/sticker'){
       if(!ready)return reply(409,{error:'E2EE is not ready. Connect first.'});

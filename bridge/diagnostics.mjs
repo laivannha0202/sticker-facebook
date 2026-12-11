@@ -33,7 +33,24 @@ export function sanitize(value,secrets=[],max=300){
 }
 
 // Phân loại theo giai đoạn + nội dung (thư viện chỉ trả Error(message), không có mã).
+// Lỗi khi gửi sticker. 'outcome': not-sent (chắc chắn chưa gửi), rejected (bị từ chối rõ ràng),
+// maybe-sent (khung đã rời máy nhưng chưa có phản hồi), unknown (không đủ bằng chứng).
+// Nguồn: whatsmeow sendfb.go — ErrMessageTimedOut chỉ phát sinh SAU khi upload và gửi khung mã hóa xong, đang chờ ack của Meta (75 s).
+export function classifySend(message=''){
+  const m=message.toLowerCase(),has=re=>re.test(m);
+  if(has(/timed out waiting for message send response/))return {code:'SEND_ACK_TIMEOUT',outcome:'maybe-sent',hint:'Upload và gửi khung mã hóa đã hoàn tất nhưng Meta không phản hồi xác nhận trong 75 giây. Tin nhắn CÓ THỂ đã được gửi. Mở cuộc trò chuyện (trình duyệt và điện thoại) để kiểm tra; đừng gửi lại cho tới khi xác nhận.'};
+  if(has(/checkpoint|confirm your identity|verify|xác minh|two.?factor|2fa|security check|suspended|disabled/))return {code:'META_CHECKPOINT',outcome:'rejected',hint:'Meta yêu cầu xác minh. Mở facebook.com, hoàn tất xác minh thủ công rồi thử lại. Không có cách vượt qua bước này.'};
+  if(has(/client not found|invalid handle|handle (not found|closed)/))return {code:'NATIVE_HANDLE_LOST',outcome:'not-sent',hint:'Client native đã đóng trước khi gửi. Kết nối lại rồi kiểm tra chat trước khi thử lại.'};
+  if(has(/e2ee not connected|websocket not connected|not connected/))return {code:'SEND_PRECHECK_FAILED',outcome:'not-sent',hint:'Kết nối E2EE không còn sẵn sàng lúc gửi. Chưa có gì được gửi. Kết nối lại.'};
+  if(has(/upload|media (retry|conn)|cdn/))return {code:'SEND_UPLOAD_FAILED',outcome:'not-sent',hint:'Tải ảnh sticker lên Meta thất bại; chưa có tin nhắn nào được gửi.'};
+  if(has(/server returned error/))return {code:'SEND_REJECTED',outcome:'rejected',hint:'Meta trả mã lỗi khi nhận tin: tin nhắn bị từ chối (route không hợp lệ/không được hỗ trợ).'};
+  if(has(/jid|participant|not (a )?(member|found)|unsupported|not supported|invalid chat|recipient|blocked|forbidden/))return {code:'SEND_REJECTED',outcome:'rejected',hint:'Thư viện/Meta từ chối gửi tới người nhận này (route không hợp lệ hoặc không được hỗ trợ).'};
+  if(has(/\b(401|403)\b|unauthori[sz]ed|invalid session|session.*(expired|invalid)|not logged in|login required/))return {code:'META_SESSION_REJECTED',outcome:'rejected',hint:'Meta không chấp nhận phiên đăng nhập. Đăng nhập lại facebook.com trong Edge rồi kết nối lại.'};
+  if(has(/dial|no such host|connection (refused|reset)|\beof\b|tls|certificate|network|econn|unreachable|timeout|timed out|deadline exceeded/))return {code:'SEND_NATIVE_ERROR',outcome:'unknown',hint:'Lỗi mạng/thời gian chờ ở lớp native khi gửi; chưa rõ tin nhắn đã gửi hay chưa. Kiểm tra chat trước khi thử lại.'};
+  return {code:'SEND_NATIVE_ERROR',outcome:'unknown',hint:'Thư viện native báo lỗi khi gửi; chưa rõ kết quả. Kiểm tra chat trước khi thử lại.'};
+}
 export function classify(stage,message=''){
+  if(stage==='send')return classifySend(message);
   const m=message.toLowerCase();
   const has=re=>re.test(m);
   if(has(/checkpoint|confirm your identity|verify|xác minh|two.?factor|2fa|security check|login_approval|suspended|disabled/))return {code:'META_CHECKPOINT',hint:'Meta yêu cầu xác minh. Mở facebook.com, hoàn tất xác minh thủ công rồi thử lại. Không có cách vượt qua bước này.'};
@@ -44,22 +61,17 @@ export function classify(stage,message=''){
   if(has(/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid session|session.*(expired|invalid)|not logged in|login required|c_user|\bxs\b|cookie/))return {code:'META_SESSION_REJECTED',hint:'Meta không chấp nhận phiên đăng nhập. Đăng nhập lại facebook.com trong Edge rồi thử lại.'};
   if(has(/timeout|timed out|deadline exceeded/))return {code:stage==='e2ee'?'E2EE_TIMEOUT':'META_TIMEOUT',hint:'Quá thời gian chờ phản hồi. Kiểm tra mạng/tường lửa/VPN rồi thử lại.'};
   if(has(/dial|no such host|connection refused|connection reset|eof|tls|certificate|network|econn|proxy|unreachable/))return {code:'NETWORK_ERROR',hint:'Lỗi mạng tới Meta. Kiểm tra kết nối, proxy, VPN, phần mềm diệt virus.'};
-  if(stage==='send'){
-    if(has(/upload|media|attachment|cdn/))return {code:'SEND_UPLOAD_FAILED',hint:'Tải ảnh sticker lên Meta thất bại. Chưa có tin nhắn nào được gửi; kiểm tra mạng rồi kiểm tra chat trước khi thử lại.'};
-    if(has(/jid|participant|not (a )?(member|found)|unsupported|not supported|invalid chat|recipient|forbidden|blocked/))return {code:'SEND_REJECTED',hint:'Meta/thư viện từ chối gửi tới người nhận này (route không hợp lệ hoặc không được hỗ trợ).'};
-  }
   if(stage==='e2ee'||has(/e2ee|signal|prekey|device|noise|websocket.*(whatsapp|e2ee)|chatd|icdc|identity key/))return {code:'E2EE_CONNECT_FAILED',hint:'Kết nối E2EE thất bại. Nếu đã khôi phục thiết bị cũ, thử "Đặt lại thiết bị E2EE" (xóa bridge/private/device.db; Messenger sẽ coi đây là thiết bị mới).'};
   if(stage==='login')return {code:'META_LOGIN_FAILED',hint:'Đăng nhập Meta qua thư viện native thất bại.'};
   if(stage==='client-init')return {code:'NATIVE_CLIENT_INIT_FAILED',hint:'Không tạo được client native.'};
-  if(stage==='send')return {code:'SEND_NATIVE_ERROR',hint:'Thư viện native báo lỗi khi gửi sticker. Kiểm tra chat trước khi thử lại.'};
   if(stage==='socket')return {code:'META_SOCKET_ERROR',hint:'Socket Meta báo lỗi trước khi sẵn sàng.'};
   return {code:'UNKNOWN',hint:'Lỗi chưa phân loại. Xem log đã lọc.'};
 }
 
 export function describeFailure(stage,error,secrets=[]){
   const message=sanitize(error,secrets);
-  const {code,hint}=classify(stage,message);
-  return {code,stage,stageLabel:STAGES[stage]||stage,message,hint,at:new Date().toISOString()};
+  const {code,hint,outcome}=classify(stage,message);
+  return {code,outcome:outcome||null,stage,stageLabel:STAGES[stage]||stage,message,hint,at:new Date().toISOString()};
 }
 
 // Nhật ký vòng nhỏ trong bộ nhớ, đã lọc. Không ghi file.

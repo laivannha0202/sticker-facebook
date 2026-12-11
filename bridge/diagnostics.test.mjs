@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sanitize,classify,describeFailure,DiagnosticLog} from './diagnostics.mjs';
+import {classifySend,sanitize,classify,describeFailure,DiagnosticLog} from './diagnostics.mjs';
 test('sanitize removes cookie values, tokens, query strings, emails and long ids',()=>{
  const secret='AbCdEf123456SecretXs';
  const out=sanitize('failed c_user=100012345678901 xs='+secret+' Get "https://www.facebook.com/x?fb_dtsg=ZZZ&a=1" me@example.com Bearer abc.def-ghi '+secret,[secret]);
@@ -26,4 +26,13 @@ test('describeFailure and log never contain secrets',()=>{
  assert.equal(JSON.stringify(f).includes('SECRETSECRET1'),false);
  const log=new DiagnosticLog(2);log.add('error','a','SECRETSECRET1',['SECRETSECRET1']);log.add('info','b');log.add('info','c');
  assert.equal(log.list().length,2);assert.equal(JSON.stringify(log.list()).includes('SECRETSECRET1'),false);
+});
+test('send ack timeout is not blamed on network/firewall and is maybe-sent',()=>{
+ const r=classify('send','timed out waiting for message send response');
+ assert.equal(r.code,'SEND_ACK_TIMEOUT');assert.equal(r.outcome,'maybe-sent');assert.equal(/tường lửa|VPN/.test(r.hint),false);
+ assert.equal(classifySend('E2EE not connected').outcome,'not-sent');
+ assert.equal(classifySend('client not found').code,'NATIVE_HANDLE_LOST');
+ assert.equal(classifySend('server returned error 400').outcome,'rejected');
+ assert.equal(classifySend('something odd').outcome,'unknown');
+ assert.equal(classifySend('upload: dial tcp timeout').code,'SEND_UPLOAD_FAILED');
 });
