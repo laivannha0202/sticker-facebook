@@ -1,0 +1,7 @@
+main{max-width:720px;margin:0 auto;padding:24px 20px;display:grid;gap:16px}
+h1{white-space:normal}
+.muted{color:var(--muted);font-size:13px;margin:8px 0 0}
+fieldset{border:1px solid var(--line);border-radius:10px;margin:12px 0;padding:10px 12px}
+legend{font-weight:600;padding:0 6px}
+input[type=text],input:not([type]),select{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}

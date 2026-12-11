@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sticker Nhà Làm</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="popup.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<header>
+  <h1>Sticker Nhà Làm</h1>
+  <span id="version" class="muted"></span>
+  <button id="theme" class="icon" title="Đổi giao diện sáng/tối" aria-label="Đổi giao diện sáng hoặc tối">◐</button>
+</header>
+<main>
+  <section class="card" aria-label="Trạng thái">
+    <ul id="status">
+      <li data-key="bridge"><span class="dot"></span><div><b>Local Bridge</b><small>Đang kiểm tra…</small></div></li>
+      <li data-key="meta"><span class="dot"></span><div><b>Meta Messenger</b><small>Đang kiểm tra…</small></div></li>
+      <li data-key="e2ee"><span class="dot"></span><div><b>E2EE</b><small>Đang kiểm tra…</small></div></li>
+      <li data-key="perm"><span class="dot"></span><div><b>Quyền extension</b><small>Đang kiểm tra…</small></div></li>
+    </ul>
+  </section>
+  <section id="problem" class="card problem" hidden role="alert">
+    <div class="code"><span id="problem-code"></span><span id="problem-stage"></span></div>
+    <p id="problem-message"></p>
+    <p id="problem-hint"></p>
+  </section>
+  <div class="row">
+    <button id="connect" class="primary">Kết nối</button>
+    <button id="disconnect" class="danger">Ngắt kết nối</button>
+  </div>
+  <div class="row">
+    <button id="diagnose">Kiểm tra lỗi</button>
+    <button id="logs">Xem log</button>
+  </div>
+  <div class="row">
+    <button id="studio">Mở Sticker Studio</button>
+    <button id="settings">Cài đặt &amp; thử gửi</button>
+  </div>
+  <section id="log-card" class="card" hidden>
+    <div class="log-head"><h2>Chẩn đoán (đã loại dữ liệu nhạy cảm)</h2><button id="copy" class="small">Sao chép</button></div>
+    <pre id="log"></pre>
+  </section>
+  <p id="note" role="status" aria-live="polite"></p>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

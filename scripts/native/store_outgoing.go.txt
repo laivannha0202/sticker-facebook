@@ -1,0 +1,14 @@
+
+// Outgoing-event retry store (added to whatsmeow's EventBuffer after this wrapper was written).
+// Not persisted: UseRetryMessageStore is off, so retry receipts fall back to GetMessageForRetry.
+func (ds *DeviceStore) GetOutgoingEvent(ctx context.Context, chatJID, altChatJID waTypes.JID, id waTypes.MessageID) (string, []byte, error) {
+	return "", nil, nil
+}
+
+func (ds *DeviceStore) AddOutgoingEvent(ctx context.Context, chatJID waTypes.JID, id waTypes.MessageID, format string, plaintext []byte) error {
+	return nil
+}
+
+func (ds *DeviceStore) DeleteOldOutgoingEvents(ctx context.Context) error {
+	return nil
+}

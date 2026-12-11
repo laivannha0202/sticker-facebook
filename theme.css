@@ -1,0 +1,24 @@
+/* Giao diện dùng chung cho popup và trang cài đặt. Sáng/tối theo hệ thống, có thể ghi đè bằng data-theme. */
+:root{--blue:#0866FF;--blue-hover:#0759DB;--bg:#F5F7FB;--card:#FFFFFF;--text:#1C1E21;--muted:#65676B;--line:#DADDE1;--ok:#1A9D4B;--warn:#C27A00;--err:#D93025;--idle:#9AA0A6;--soft:#E7F0FF;--code:#F0F2F5;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#18191A;--card:#242526;--text:#E4E6EB;--muted:#B0B3B8;--line:#3E4042;--ok:#45C46F;--warn:#F0B03C;--err:#FF6B61;--idle:#7D8186;--soft:#16294A;--code:#1E1F21;--blue-hover:#3A83FF;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#18191A;--card:#242526;--text:#E4E6EB;--muted:#B0B3B8;--line:#3E4042;--ok:#45C46F;--warn:#F0B03C;--err:#FF6B61;--idle:#7D8186;--soft:#16294A;--code:#1E1F21;--blue-hover:#3A83FF;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+h1{margin:0;font-size:17px;font-weight:700;white-space:nowrap}
+h2{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+a{color:var(--blue)}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 12px;min-height:36px;white-space:nowrap}
+button:hover:not(:disabled){border-color:var(--blue)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+button.primary:hover:not(:disabled){background:var(--blue-hover);border-color:var(--blue-hover)}
+button.danger{color:var(--err)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--idle);flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.err{background:var(--err)}
+.dot.pending{background:var(--blue);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.dot.pending{animation:none}}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 Consolas,"Cascadia Mono",monospace;background:var(--code);border-radius:8px;padding:8px}

@@ -2,7 +2,7 @@
 
 Extension Chrome/Edge cho Messenger web: thư viện sticker cá nhân, gửi sticker trong suốt qua cuộc trò chuyện E2EE và chỉnh nền trên máy.
 
-Đây là bản thử nghiệm dành cho **Windows**, dùng giao thức Messenger không chính thức qua [meta-messenger.js](https://github.com/yumi-team/meta-messenger.js). Đã thử gửi sticker trong chat cá nhân; chưa bảo đảm hoạt động với mọi tài khoản, nhóm chat hoặc bản cập nhật Messenger.
+Đây là bản thử nghiệm dành cho **Windows**, dùng giao thức Messenger không chính thức qua [meta-messenger.js](https://github.com/yumi-team/meta-messenger.js) (đã archive 08/2026). Chưa bảo đảm hoạt động với mọi tài khoản, nhóm chat hoặc bản cập nhật Messenger; việc gửi sticker thật xem bảng bên dưới.
 
 ## Trạng thái kiểm thử (0.9.0) — đọc trước khi dùng
 
@@ -22,6 +22,33 @@ Extension Chrome/Edge cho Messenger web: thư viện sticker cá nhân, gửi st
 | E2EE nhóm, facebook.com/messages, cửa sổ chat nổi, nhiều cửa sổ trên Facebook thật | Đã viết mã và chạy trên DOM giả lập; **chưa kiểm thử trên Facebook thật**. Chat nhóm là thử nghiệm |
 
 Không mục nào ở trạng thái "chưa kiểm thử" nên được coi là hoạt động. Native binding chạy hoặc API không báo lỗi **không** chứng minh sticker hiển thị đúng.
+
+## Kết nối Meta (0.9.1)
+
+**Nguyên nhân gốc lỗi "Kết nối Meta không thành công":** extension, cầu nối, khóa ghép cặp, Node, `messagix.dll` và đăng nhập Meta đều hoạt động; lỗi nằm ở bước **đăng ký thiết bị E2EE**: `failed to fetch ICDC metadata: unexpected status code 404`. Meta đã gỡ endpoint `/v2/fb_icdc_fetch` khoảng 23:30 UTC ngày 03/12/2026 ([mautrix/meta#743](https://github.com/mautrix/meta/issues/743)); `messagix.dll` đi kèm meta-messenger.js 1.1.3 (dựng từ mautrix/meta ngày 30/01/2026, cách bản mới 766 commit) vẫn gọi endpoint đó. Thông báo cũ gộp mọi lỗi thành một câu nên không phân biệt được.
+
+**Đã làm:**
+
+- Cầu nối ghi mã lỗi, giai đoạn (`client-init`, `login`, `socket`, `e2ee`, `runtime`) và nội dung kỹ thuật đã lọc (cookie, token, query URL, email, số dài bị thay bằng `[ẩn]`/`[token]`/`[số]`). Không ghi cookie, khóa, nội dung tin nhắn; nhật ký chỉ nằm trong bộ nhớ. API mới: `GET /diagnostics`, `POST /disconnect`.
+- Mã lỗi: `BRIDGE_UNREACHABLE`, `BRIDGE_NOT_PAIRED`, `BRIDGE_TIMEOUT` (extension↔cầu nối); `META_SESSION_REJECTED`, `META_CHECKPOINT`, `META_HTTP_5XX`, `NETWORK_ERROR`, `META_LOGIN_FAILED` (Meta); `E2EE_ICDC_ENDPOINT_REMOVED`, `E2EE_CONNECT_FAILED`, `E2EE_TIMEOUT` (E2EE); `NATIVE_LOAD_FAILED`.
+- Không còn tự thử đăng nhập lại sau lỗi hoặc sau khi bạn bấm Ngắt kết nối (tránh lặp đăng nhập gây nghi ngờ phiên).
+- `native` đã vá: `messagix.dll` dựng lại từ mautrix/meta `c3dd3dd` (mã mà nhánh `main` của yumi-team dùng) + bản vá [#718](https://github.com/mautrix/meta/pull/718) (đăng ký không gọi `fb_icdc_fetch`) và thêm 3 hàm rỗng cho `EventBuffer` của whatsmeow mới. Bản vá và script ở `scripts/native/`. File này nằm ở `bridge/node_modules/meta-messenger.js/build/`; **`npm install` sẽ ghi đè bằng DLL cũ** — chép lại DLL đã vá (bản gốc lưu ở `bridge/private/messagix-1.1.3-original.dll`). SHA-256 DLL đã vá bắt đầu bằng `c6334292ee1af6e0` (hiện trong **Xem log**).
+
+**Đã kiểm chứng trên Edge 158 thật, tài khoản Facebook thật (không gửi sticker):** popup tải trong Edge, đọc quyền/phiên (chỉ có/không), nói chuyện với cầu nối; với DLL gốc báo `E2EE_CONNECT_FAILED @ e2ee: ... ICDC ... 404` (3 lần liên tiếp); với DLL đã vá cầu nối đi qua `login-ok` → `e2eeConnected` (10,9 s) → `ready` → `fullyReady` (35 s), trạng thái `ready`. **Chưa kiểm thử:** gửi sticker (kể cả native E2EE), kết nối lại sau khi khởi động lại cầu nối, tương thích lâu dài (DLL dựng từ mã tháng 03/2026, thiếu hơn 700 commit sau đó), popup trong cửa sổ popup thật của thanh công cụ (đã kiểm tra trang `popup.html` tải trong Edge ở 400×600, sáng và tối).
+
+**So sánh các lựa chọn (chưa thay thế gì ngoài DLL):**
+
+| Nguồn | Tình trạng | Ghi chú |
+| --- | --- | --- |
+| yumi-team/meta-messenger.js | archive, 1.1.3 (02/2026); `main` có thêm commit 03/2026 chưa phát hành | Issue #11 (lỗi đăng nhập 5xx) khác lỗi này. DLL 1.1.3 là bản gây lỗi |
+| aiko-chan-ai/meta-messenger.js | archive (02/2026), bản gốc của yumi | Cũ hơn |
+| mautrix/meta | **đang bảo trì** (commit hôm nay, bản phát hành hàng tháng), đã vá ICDC (#718) | Bridge Matrix bằng Go, không phải thư viện Node; nguồn của `messagix`. Nên là nguồn cho mọi bản dựng native sau này |
+| HerokeyVN/FB-Messenger-E2EE | đang bảo trì (12/2026) | Triển khai E2EE thuần TypeScript, cần FCA riêng cho đăng nhập; chưa đánh giá/thử, không có hỗ trợ sticker native được xác minh |
+| Nghia9211/messenger-custom-stickers | dự án gốc của repo này | Cùng cơ chế meta-messenger.js |
+
+Chỉ xem được ngày commit của các fork của yumi-team/aiko-chan-ai (đều ≤ 03/2026, tất cả 0–2 sao); không tìm thấy fork có phát hành hoặc bản dựng sẵn đã vá. Chưa đọc mã từng fork.
+
+**Popup mới:** 400 px, Segoe UI, Messenger Blue `#0866FF`, sáng/tối (theo hệ thống, nút ◐ đổi tay), 4 dòng trạng thái (Local Bridge, Meta Messenger, E2EE, Quyền), Kết nối/Ngắt kết nối, Kiểm tra lỗi, Xem log (đã lọc, có Sao chép), Mở Sticker Studio. Lỗi giao diện cũ do `options.html` dùng làm popup không đặt chiều rộng (`max-width: 650px; margin: auto`). Kiểm thử gửi sticker thật nằm ở trang **Cài đặt & thử gửi** (`options.html`).
 
 ### Kiểm thử gửi thật (cần bạn)
 

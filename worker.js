@@ -1,18 +1,32 @@
 importScripts('bridge-config.js');
+const BRIDGE_URL='http://127.0.0.1:17839';
+const coded=(code,message)=>Object.assign(Error(message),{code});
 const bridge=async(path,method='GET',body)=>{
-  const response=await fetch('http://127.0.0.1:17839'+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'||path==='/encode'?120000:path==='/sticker'||path==='/live-test/send'?60000:10000)});
-  const data=await response.json();if(!response.ok)throw Error(data.error||'Bridge error');return data;
+  let response;
+  try{
+    response=await fetch(BRIDGE_URL+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'||path==='/encode'?120000:path==='/sticker'||path==='/live-test/send'?60000:10000)});
+  }catch(error){
+    if(error?.name==='TimeoutError')throw coded('BRIDGE_TIMEOUT','Cầu nối không trả lời trong thời gian chờ (có thể đang bận đăng nhập Meta). Thử lại sau vài giây.');
+    throw coded('BRIDGE_UNREACHABLE','Không kết nối được cầu nối 127.0.0.1:17839. Chạy start.bat và giữ cửa sổ đó mở.');
+  }
+  let data;try{data=await response.json();}catch{throw coded('BRIDGE_BAD_RESPONSE','Cầu nối trả về dữ liệu không hợp lệ (HTTP '+response.status+').');}
+  if(response.status===401)throw coded('BRIDGE_NOT_PAIRED','Extension và cầu nối không cùng khóa ghép cặp. Chạy lại install.bat/setup rồi nạp lại extension.');
+  if(!response.ok)throw coded(data.failure?.code||'BRIDGE_ERROR',data.error||'Bridge error');
+  return data;
 };
 const CHAT_HOSTS=['www.messenger.com','messenger.com','www.facebook.com','facebook.com'];
 // /t/<id>, /e2ee/t/<id>, /messages/t/<id>, /messages/e2ee/t/<id>
 const threadFromPath=pathname=>pathname.match(/^\/(?:messages\/)?(?:e2ee\/)?t\/(\d+)/)?.[1];
-const EXTENSION_PAGE_PATHS=new Set(['/status','/account','/routes','/encode','/remove-background','/live-test/prepare','/live-test/send','/live-test/verify','/live-test/log']);
-let connecting=null,lastAttempt=0,lastState=null;
+const EXTENSION_PAGE_PATHS=new Set(['/status','/account','/routes','/encode','/remove-background','/live-test/prepare','/live-test/send','/live-test/verify','/live-test/log','/diagnostics']);
+const isOwnPage=(sender,...pages)=>pages.some(page=>sender.url===chrome.runtime.getURL(page));
+let connecting=null,lastAttempt=0,lastState=null,userDisconnected=false;
 async function ensureConnected(force=false){
   if(connecting)return connecting;
   connecting=(async()=>{
     const current=await bridge('/status');
     if(current.ready||current.phase==='connecting')return current;
+    // Không tự thử lại sau lỗi hoặc khi người dùng đã ngắt: lặp lại đăng nhập có thể khiến Meta nghi ngờ phiên.
+    if(!force&&(userDisconnected||current.phase==='connection-error'||current.phase==='connection-timeout'))return current;
     const allowed=await chrome.permissions.contains({permissions:['cookies'],origins:['https://*.facebook.com/*','https://*.messenger.com/*']});
     if(!allowed)return {...current,phase:'permission-required'};
     if(!force&&Date.now()-lastAttempt<60000)return lastState||current;
@@ -42,6 +56,27 @@ async function ensureConnected(force=false){
   })();
   try{return await connecting;}finally{connecting=null;}
 }
+// Chẩn đoán từng lớp. Chỉ trả có/không và số lượng; không bao giờ trả giá trị cookie.
+async function diagnose(){
+  const report={at:new Date().toISOString(),extension:{id:chrome.runtime.id,version:chrome.runtime.getManifest().version},permissions:{},sessions:{},bridge:{reachable:false}};
+  report.permissions.cookies=await chrome.permissions.contains({permissions:['cookies']});
+  for(const [name,domain] of [['facebook','facebook.com'],['messenger','messenger.com']]){
+    const granted=await chrome.permissions.contains({origins:['https://*.'+domain+'/*']});
+    report.permissions[name]=granted;
+    if(!granted||!report.permissions.cookies){report.sessions[name]={checked:false};continue;}
+    try{
+      const all=await chrome.cookies.getAll({domain});
+      const has=n=>all.some(c=>c.name===n&&!!c.value);
+      report.sessions[name]={checked:true,hasUser:has('c_user'),hasSession:has('xs'),hasDatr:has('datr'),cookieCount:all.length};
+    }catch(error){report.sessions[name]={checked:true,error:String(error.message).slice(0,120)};}
+  }
+  try{
+    const status=await bridge('/status');
+    report.bridge={reachable:true,paired:true,phase:status.phase,ready:status.ready,stage:status.stage,failure:status.failure,error:status.error};
+    try{const d=await bridge('/diagnostics');report.bridge.environment=d.environment;report.bridge.log=d.log;}catch(error){report.bridge.diagnosticsError=error.message;}
+  }catch(error){report.bridge={reachable:error.code!=='BRIDGE_UNREACHABLE',paired:error.code!=='BRIDGE_NOT_PAIRED',code:error.code||'UNKNOWN',error:error.message};}
+  return report;
+}
 chrome.runtime.onStartup.addListener(()=>ensureConnected().catch(()=>{}));
 chrome.runtime.onInstalled.addListener(()=>ensureConnected().catch(()=>{}));
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
@@ -49,6 +84,15 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   const action=async()=>{
     if(msg.type==='open-studio'){await chrome.tabs.create({url:chrome.runtime.getURL('studio.html')});return {opened:true};}
     if(msg.type==='bridge-settings'){await chrome.runtime.openOptionsPage();return {opened:true};}
+    if(msg.type==='bridge-diagnose'){
+      if(!isOwnPage(sender,'popup.html','options.html'))throw Error('Chỉ trang của extension được chẩn đoán.');
+      return diagnose();
+    }
+    if(msg.type==='bridge-disconnect'){
+      if(!isOwnPage(sender,'popup.html','options.html'))throw Error('Chỉ trang của extension được ngắt kết nối.');
+      lastAttempt=0;lastState=null;userDisconnected=true;
+      return bridge('/disconnect','POST',{});
+    }
     if(msg.type==='bridge-status')return bridge('/status');
     if(msg.type==='remove-background')return bridge('/remove-background','POST',{image:msg.image,method:msg.method,rect:msg.rect,strokes:msg.strokes});
     if(msg.type==='bridge-routes')return bridge('/routes');
@@ -66,8 +110,8 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
       return bridge('/resolve-chat','POST',{identity:msg.identity});
     }
     if(msg.type==='bridge-connect'){
-      if(sender.url!==chrome.runtime.getURL('options.html'))throw Error('Connect through extension settings.');
-      return ensureConnected(true);
+      if(!isOwnPage(sender,'popup.html','options.html'))throw Error('Kết nối qua popup hoặc trang cài đặt của extension.');
+      userDisconnected=false;return ensureConnected(true);
     }
     if(msg.type==='bridge-call'){
       if(!sender.url?.startsWith(chrome.runtime.getURL('')))throw Error('Chỉ trang của extension được gọi cầu nối.');
@@ -99,5 +143,5 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
     }
     throw Error('Unknown action');
   };
-  action().then(data=>reply({ok:true,data}),error=>reply({ok:false,error:error.message}));return true;
+  action().then(data=>reply({ok:true,data}),error=>reply({ok:false,error:error.message,code:error.code}));return true;
 });

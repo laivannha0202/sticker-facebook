@@ -8,6 +8,7 @@ import {resolveRoute,messengerUserJid} from './routing.mjs';
 import {removeWithU2net,removeWithGrabcut,stopU2net} from './u2net.mjs';
 import {inspectWebP,encodeWebP,MAX_STICKER_BYTES} from './webp.mjs';
 import {SendGuard,ConfirmStore} from './sending.mjs';
+import {describeFailure,DiagnosticLog,environmentReport,STAGES} from './diagnostics.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
 mkdirSync(join(root,'private'),{recursive:true});
@@ -19,6 +20,10 @@ let lastError=null, connectionTimer=null;
 let diagnostic=null;
 let connectionStartedAt=null,connectionStep=null,timings=null;
 let lastSend=null;
+let failure=null,connectionStage=null,failedAtMs=null;
+const dlog=new DiagnosticLog();
+const libDir=join(root,'node_modules','meta-messenger.js');
+const devicePath=join(root,'private','device.db');
 const guard=new SendGuard(),confirmations=new ConfirmStore();
 const logPath=join(root,'private','live-test-log.json');
 const GROUP_JID=/^\d{5,25}@g\.us$/;
@@ -45,9 +50,10 @@ function restoreRoutes(owner){
     }
   }catch{}
 }
-async function releaseSession(session,nextPhase,error=null){
+async function releaseSession(session,nextPhase,error=null,why=null){
   if(client!==session)return;
   clearTimeout(connectionTimer);ready=false;phase=nextPhase;lastError=error;client=null;threads.clear();
+  if(why){failure=why;failedAtMs=Date.now()-(connectionStartedAt||Date.now());}
   try{await session.disconnect();}catch{}
 }
 const threads=new Map();
@@ -84,7 +90,14 @@ export const server=http.createServer(async(req,res)=>{
       try{const result=await (method==='grabcut'?removeWithGrabcut(image,rect,strokes):removeWithU2net(image));return reply(200,{image:'data:image/png;base64,'+result.png,elapsedMs:result.elapsedMs});}
       catch(error){return reply(422,{error:error.message});}
     }
-    if(req.method==='GET'&&req.url==='/status')return reply(200,{phase,ready,error:lastError,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,threads:[...threads.keys()]});
+    if(req.method==='GET'&&req.url==='/status')return reply(200,{phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,threads:[...threads.keys()]});
+    if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,environment:environmentReport({libDir,devicePath}),log:dlog.list()});
+    if(req.method==='POST'&&req.url==='/disconnect'){
+      const session=client;
+      if(session){dlog.add('info','disconnect','Người dùng yêu cầu ngắt kết nối');await releaseSession(session,'disconnected');}
+      failure=null;connectionStage=null;connectionStep=null;
+      return reply(200,{phase,ready});
+    }
     if(req.method==='GET'&&req.url==='/routes'){
       const routes=await Promise.all([...threads.keys()].map(async recipientId=>{
         if(!routeNames.has(recipientId)&&client){
@@ -134,20 +147,38 @@ export const server=http.createServer(async(req,res)=>{
       if(!['facebook','messenger'].includes(platform))return reply(400,{error:'Invalid platform'});
       if(!cookies?.c_user||!cookies?.xs)return reply(400,{error:'Missing Facebook session. Log in to Facebook in this Edge profile.'});
       restoreRoutes(String(cookies.c_user));
-      phase='connecting';lastError=null;connectionStartedAt=Date.now();connectionStep='logging-in';timings={restoringDevice:existsSync(join(root,'private','device.db'))};
-      const session=new Client(cookies,{platform,enableE2EE:true,e2eeMemoryOnly:false,devicePath:join(root,'private','device.db'),autoReconnect:false,logLevel:'error'});
+      const secrets=Object.values(cookies).filter(v=>typeof v==='string');
+      phase='connecting';lastError=null;failure=null;failedAtMs=null;connectionStartedAt=Date.now();connectionStep='logging-in';connectionStage='client-init';timings={restoringDevice:existsSync(devicePath)};
+      dlog.add('info','connect-start','platform='+platform+' device='+(timings.restoringDevice?'restore':'new'),secrets);
+      let session;
+      try{session=new Client(cookies,{platform,enableE2EE:true,e2eeMemoryOnly:false,devicePath,autoReconnect:false,logLevel:'error'});}
+      catch(error){
+        failure=describeFailure('client-init',error,secrets);phase='connection-error';lastError=failure.hint+' ['+failure.code+']';
+        dlog.add('error','client-init-failed',failure.code+': '+failure.message,secrets);
+        return reply(500,{error:lastError,failure});
+      }
       client=session;
-      session.on('ready',()=>{if(client!==session||ready)return;connectionStep='starting-e2ee';timings.socketMs=Date.now()-connectionStartedAt;});
-      session.on('e2eeConnected',()=>{if(client!==session||ready)return;connectionStep='waiting-ready';timings.e2eeMs=Date.now()-connectionStartedAt;});
-      session.on('fullyReady',()=>{if(client!==session)return;clearTimeout(connectionTimer);ready=true;phase='ready';lastError=null;connectionStep='ready';timings.totalMs=Date.now()-connectionStartedAt;});
-      session.on('disconnected',()=>releaseSession(session,'disconnected'));
-      session.on('error',()=>releaseSession(session,'connection-error','Meta hoặc thư viện đã báo lỗi kết nối. Có thể cần xác minh đăng nhập trong Facebook.'));
-      connectionTimer=setTimeout(()=>releaseSession(session,'connection-timeout','Không nhận được trạng thái E2EE sẵn sàng sau 90 giây.'),90000);
+      const fail=(stage,error,nextPhase='connection-error')=>{
+        const why=describeFailure(error?.stage||stage,error,secrets);
+        dlog.add('error','failure',why.stage+' '+why.code+': '+why.message,secrets);
+        connectionStage=why.stage;
+        return releaseSession(session,nextPhase,why.hint+' ['+why.code+']',why);
+      };
+      // Gắn nhãn giai đoạn E2EE: thư viện tự gọi connectE2EE() sau connect() và phát lại lỗi dưới dạng 'error' chung.
+      const originalE2ee=session.connectE2EE.bind(session);
+      session.connectE2EE=async()=>{try{return await originalE2ee();}catch(error){error.stage='e2ee';throw error;}};
+      session.on('ready',()=>{if(client!==session||ready)return;connectionStep='starting-e2ee';connectionStage='e2ee';timings.socketMs=Date.now()-connectionStartedAt;dlog.add('info','ready','Socket Meta sẵn sàng sau '+timings.socketMs+' ms');});
+      session.on('e2eeConnected',()=>{if(client!==session||ready)return;connectionStep='waiting-ready';timings.e2eeMs=Date.now()-connectionStartedAt;dlog.add('info','e2eeConnected','E2EE kết nối sau '+timings.e2eeMs+' ms');});
+      session.on('fullyReady',()=>{if(client!==session)return;clearTimeout(connectionTimer);ready=true;phase='ready';lastError=null;failure=null;connectionStep='ready';connectionStage='runtime';timings.totalMs=Date.now()-connectionStartedAt;dlog.add('info','fullyReady','Sẵn sàng sau '+timings.totalMs+' ms');});
+      session.on('disconnected',data=>{dlog.add('warn','disconnected',data?.reason||data?.message||'');if(client!==session)return;if(!ready&&phase==='connecting')return fail(connectionStage,Error(data?.message||'disconnected before ready'),'disconnected');return releaseSession(session,'disconnected');});
+      session.on('error',error=>{if(client===session)return fail(connectionStage||'socket',error);});
+      connectionTimer=setTimeout(()=>fail(connectionStage||'socket',Error('timed out after 90s waiting for '+(connectionStage||'socket')),'connection-timeout'),90000);
       connectionTimer.unref();
       // Keep only routing metadata, never log or retain chat text.
       session.on('e2eeMessage',msg=>{if(client===session&&msg.threadId&&msg.chatJid){threads.set(String(msg.threadId),msg.chatJid);saveRoutes();}});
       reply(202,{phase});
-      Promise.resolve().then(()=>session.connect()).catch(()=>releaseSession(session,'connection-error','Không khởi tạo được phiên Meta. Kiểm tra đăng nhập Facebook.'));
+      connectionStage='login';
+      (async()=>{await session.connect();if(connectionStage==='login')connectionStage='socket';dlog.add('info','login-ok','Đăng nhập native thành công; đang chờ socket/E2EE');})().catch(error=>fail('login',error));
       return;
     }
     if(req.method==='POST'&&req.url==='/encode'){
