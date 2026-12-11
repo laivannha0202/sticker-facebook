@@ -94,6 +94,24 @@ function cropRect(srcW,srcH,box){
     }
     return out;
   }
-  const api={clamp,applySpeed,reverseFrames,pingpongFrames,trimFrames,resampleIndices,buildTimeline,outlineAlpha,cropRect};
+  // Bo góc trong suốt: nhân alpha với độ phủ của hình chữ nhật bo góc bán kính r (anti-alias 1px). Trả về mảng mới.
+  function roundCornerAlpha(rgba,w,h,radius){
+    const r=Math.min(Math.max(0,Math.floor(Number(radius)||0)),Math.floor(Math.min(w,h)/2));
+    const out=new Uint8ClampedArray(rgba);
+    if(r<=0)return out;
+    const corner=(px,py,cx,cy)=>{const d=Math.hypot(px-cx,py-cy);return Math.min(1,Math.max(0,r-d+0.5));};
+    for(let y=0;y<h;y++){
+      for(let x=0;x<w;x++){
+        const px=x+0.5,py=y+0.5;
+        const cxLeft=x<r?r:(x>=w-r?w-r:null),cyTop=y<r?r:(y>=h-r?h-r:null);
+        if(cxLeft===null||cyTop===null)continue;
+        const f=corner(px,py,cxLeft,cyTop);
+        const i=(y*w+x)*4+3;
+        out[i]=Math.round(out[i]*f);
+      }
+    }
+    return out;
+  }
+  const api={clamp,applySpeed,reverseFrames,pingpongFrames,trimFrames,resampleIndices,buildTimeline,outlineAlpha,roundCornerAlpha,cropRect};
   if(typeof module!=='undefined')module.exports=api;else root.StudioFrames=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

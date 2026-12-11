@@ -40,8 +40,20 @@ function requestRemoval(image,details={}){
   });
 }
 export function removeWithU2net(image){return requestRemoval(image);}
+const MAX_STROKE_POINTS=2500,MAX_BRUSH_RADIUS=60,DEFAULT_BRUSH_RADIUS=4;
+// Chuẩn hóa từng điểm nét; worker Python kiểm tra lại giới hạn theo kích thước ảnh.
+function cleanStroke(s){
+  const valid=s&&typeof s==='object'&&Number.isInteger(s.x)&&Number.isInteger(s.y)&&typeof s.keep==='boolean'
+    &&(s.r===undefined||(Number.isInteger(s.r)&&s.r>=1&&s.r<=MAX_BRUSH_RADIUS))
+    &&(s.new===undefined||typeof s.new==='boolean');
+  if(!valid)return null;
+  return {x:s.x,y:s.y,keep:s.keep,r:s.r??DEFAULT_BRUSH_RADIUS,new:s.new===true};
+}
 export function removeWithGrabcut(image,rect,strokes=[]){
-  if(!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isInteger)||!Array.isArray(strokes)||strokes.length>2500)return Promise.reject(Error('Hãy khoanh vùng chủ thể trước.'));
-  return requestRemoval(image,{method:'grabcut',rect,strokes});
+  if(!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isInteger))return Promise.reject(Error('Hãy vẽ khung chữ nhật quanh chủ thể trước.'));
+  if(!Array.isArray(strokes)||strokes.length>MAX_STROKE_POINTS)return Promise.reject(Error('Quá nhiều nét chỉnh sửa (tối đa 2500 điểm).'));
+  const clean=strokes.map(cleanStroke);
+  if(clean.includes(null))return Promise.reject(Error('Nét chỉnh sửa không hợp lệ.'));
+  return requestRemoval(image,{method:'grabcut',rect,strokes:clean});
 }
 process.once('exit',()=>child?.kill());

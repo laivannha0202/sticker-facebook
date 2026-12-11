@@ -66,7 +66,7 @@
       status('Đang gửi…');sent=await call('/live-test/send','POST',{token});
       $('lt-review').hidden=true;$('lt-verify').hidden=false;
       $('lt-sent-info').textContent='Máy chủ Meta/thư viện đã nhận lệnh gửi (mã tin '+sent.messageId+'). Điều này CHƯA chứng minh sticker hiển thị đúng. Hãy mở cuộc trò chuyện trên trình duyệt và điện thoại rồi trả lời:';
-      const questions=[['inHistory','Sticker xuất hiện trong lịch sử cuộc trò chuyện'],['nativeSticker','Hiển thị là sticker gốc (không có khung ảnh đính kèm, không bấm mở xem ảnh được)'],['transparent','Nền trong suốt (không có nền trắng/đen)'],['browser','Đã kiểm tra trên trình duyệt'],['phone','Đã kiểm tra trên điện thoại (ứng dụng Messenger)']];
+      const questions=[['inHistory','Sticker xuất hiện trong lịch sử cuộc trò chuyện'],['nativeSticker','Hiển thị là sticker gốc (không có khung ảnh đính kèm, không bấm mở xem ảnh được)'],['animates','Sticker động có chuyển động (bỏ qua nếu là sticker tĩnh)'],['transparent','Nền trong suốt (không có nền trắng/đen)'],['browser','Đã kiểm tra trên trình duyệt'],['phone','Đã kiểm tra trên điện thoại (ứng dụng Messenger)']];
       $('lt-questions').replaceChildren(...questions.map(([key,text])=>{
         const p=document.createElement('p');p.append(text+': ');
         for(const [value,label] of [['yes','Có'],['no','Không'],['na','Chưa kiểm tra']]){const l=document.createElement('label'),r=document.createElement('input');r.type='radio';r.name='q-'+key;r.value=value;if(value==='na')r.checked=true;l.append(r,' '+label+' ');p.append(l);}
@@ -76,7 +76,7 @@
     }catch(e){status('Chưa xác nhận gửi: '+e.message+'. Kiểm tra cuộc trò chuyện trước khi thử lại để tránh gửi trùng.');}
   };
   $('lt-record').onclick=async()=>{
-    const answers={};for(const key of ['inHistory','nativeSticker','transparent','browser','phone'])answers[key]=document.querySelector('input[name="q-'+key+'"]:checked')?.value||'na';
+    const answers={};for(const key of ['inHistory','nativeSticker','animates','transparent','browser','phone'])answers[key]=document.querySelector('input[name="q-'+key+'"]:checked')?.value||'na';
     try{await call('/live-test/verify','POST',{testId:sent.testId,answers});status('Đã ghi vào bridge/private/live-test-log.json: '+JSON.stringify(answers));}catch(e){status(e.message);}
   };
 })();

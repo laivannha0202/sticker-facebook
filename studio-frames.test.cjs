@@ -37,3 +37,18 @@ test('outline dilation keeps alpha and interior',()=>{
   // a corner that was transparent becomes outline (adjacent to solid)
   const corner=(0*4+0)*4;assert.ok(out[corner+3]>0);assert.equal(out[corner],200);
 });
+
+test('rounded corners cut corner alpha only, keep center and non-square edges',()=>{
+  const w=40,h=20,rgba=new Uint8ClampedArray(w*h*4).fill(255);
+  const out=F.roundCornerAlpha(rgba,w,h,8);
+  const at=(x,y)=>out[(y*w+x)*4+3];
+  assert.equal(at(0,0),0);           // corner pixel fully cut
+  assert.equal(at(w-1,h-1),0);
+  assert.equal(at(20,10),255);       // interior untouched
+  assert.equal(at(20,0),255);        // top edge between corners untouched
+  assert.equal(at(0,10),255);        // left edge between corners untouched
+  assert.equal(F.roundCornerAlpha(rgba,w,h,0)[0*4+3],255);
+  // radius clamped to half the short side: 99 on 40×20 must not leave a solid row/column gap
+  const big=F.roundCornerAlpha(rgba,w,h,99);
+  assert.equal(big[(10*w+20)*4+3],255);
+});

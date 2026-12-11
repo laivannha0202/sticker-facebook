@@ -185,8 +185,8 @@ button:focus-visible{outline:2px solid #0866ff;outline-offset:1px}
           state.tab=key; state.query=''; search.value=''; renderTabs(); renderGrid();
         }}}));
       };
-      add('recent','Gần đây');
-      add('favorites','Yêu thích');
+      add('recent','Gần đây','🕒');
+      add('favorites','Yêu thích','♥');
       for(const p of state.index.packs||[]){
         const icon=p.icon||'';
         if(icon.startsWith('data:')){
@@ -436,9 +436,10 @@ button:focus-visible{outline:2px solid #0866ff;outline-offset:1px}
       if(path.some(n=>n&&n.hasAttribute&&n.hasAttribute('data-sticker-picker-host'))) return;
       close(false);
     },true);
+    // Facebook cuộn danh sách tin nhắn liên tục: chỉ đặt lại vị trí, không đóng popup.
     window.addEventListener('scroll',e=>{
       if(!state.open||e.target===host) return;
-      close(false);
+      place();
     },true);
     window.addEventListener('resize',()=>{ if(state.open) place(); });
 

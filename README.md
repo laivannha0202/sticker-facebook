@@ -8,14 +8,18 @@ Extension Chrome/Edge cho Messenger web: thư viện sticker cá nhân, gửi st
 
 | Hạng mục | Trạng thái |
 | --- | --- |
-| Thư viện v2 (bộ sticker, yêu thích, gần đây, sao lưu/khôi phục, chuyển từ bản cũ) | Có test tự động, PASS |
-| Mã hóa WebP tĩnh/động có trong suốt (`/encode`), kiểm tra cấu trúc WebP | Có test tự động và chạy thật qua cầu nối, PASS |
-| Sticker Studio (ảnh, GIF, video → WebP; viền, tốc độ, đảo, cắt, tách nền trơn) | Đã chạy thật trên Edge với cầu nối thật, PASS. Tách nền AI/GrabCut **chưa kiểm thử** (máy phát triển chưa có Python venv) |
-| Sticker Picker trong chat (nút cạnh ô nhập, popup 4 cột, tab, tìm kiếm, sáng/tối) | Chạy trên **trang DOM giả lập**, không phải Facebook thật. Chưa xác nhận trên Facebook/Messenger thật |
-| Chống gửi nhầm/trùng (requestId, cùng người+ảnh trong 8 giây, một lần gửi tại một thời điểm) | Có test tự động |
-| Gửi sticker tĩnh thật, hiển thị là sticker gốc, trên điện thoại | **CHƯA kiểm thử** — cần tài khoản và xác nhận của bạn (xem dưới) |
+| Thư viện v2 (bộ sticker, yêu thích, gần đây, sao lưu/khôi phục, chuyển từ bản cũ) | Test tự động, PASS |
+| Mã hóa WebP tĩnh/động có trong suốt (`/encode`), kiểm tra cấu trúc WebP | Test tự động + chạy thật qua cầu nối, PASS |
+| Tách nền AI (u2netp) và GrabCut trên ảnh thật (Python 3.12, onnxruntime, OpenCV) | Đã chạy thật, kết quả có kênh alpha, đã xem ảnh. PASS |
+| Studio: ảnh/GIF/video → WebP, cắt/zoom, viền, bo góc, tốc độ, đảo, cắt đầu cuối, tách nền trơn | Đã chạy thật trên Edge với cầu nối thật, PASS |
+| Studio: trình tách nền thủ công (khung, cọ giữ, cọ xóa, cỡ cọ, hoàn tác/làm lại, xem trước nền trong suốt) | Đã chạy thật trên Edge với cầu nối thật, PASS. AI/GrabCut chỉ áp dụng cho khung hiện tại của sticker động (không còn vòng lặp nhiều khung) |
+| Sticker Picker: nút cạnh ô nhập, popup 330×400, 4 cột, tab, tìm kiếm, sáng/tối, sticker động hover, nhiều cửa sổ, một nút mỗi ô nhập (26 kiểm tra Playwright, đã xem ảnh chụp) | PASS trên **trang DOM giả lập** (`scripts/check-picker-ui.cjs`), KHÔNG phải Facebook thật |
+| Chống gửi nhầm/trùng (requestId, cùng người+ảnh trong 8 giây, một lần gửi một lúc) | Test tự động |
+| install.bat, start.bat, build.bat | Đã chạy trong bản sao sạch (không có node_modules/.venv/private): cài đặt, cầu nối khởi động, 59+14 test |
+| Bản portable Windows (exe + Node + DLL gốc + sharp + model + Python worker) | Đã build và chạy với PATH chỉ có System32: cầu nối, GrabCut, u2netp, /encode OK; đã quét: không có khóa ghép cặp, private/, device.db. **Chưa thử trên máy Windows sạch thật** |
+| Gửi sticker tĩnh thật, hiển thị là sticker gốc, trên điện thoại | **CHƯA kiểm thử** — cần tài khoản và xác nhận của bạn |
 | Animated WebP / GIF / video gửi thật | **CHƯA kiểm thử gửi thật**; việc tạo tệp đã được kiểm tra |
-| E2EE nhóm, facebook.com/messages, cửa sổ chat nổi, nhiều cửa sổ | Đã viết mã; **chưa kiểm thử trên Facebook thật**. Chat nhóm là thử nghiệm |
+| E2EE nhóm, facebook.com/messages, cửa sổ chat nổi, nhiều cửa sổ trên Facebook thật | Đã viết mã và chạy trên DOM giả lập; **chưa kiểm thử trên Facebook thật**. Chat nhóm là thử nghiệm |
 
 Không mục nào ở trạng thái "chưa kiểm thử" nên được coi là hoạt động. Native binding chạy hoặc API không báo lỗi **không** chứng minh sticker hiển thị đúng.
 
@@ -122,3 +126,15 @@ Mở từ trang cài đặt hoặc nút **+** trong bảng sticker (`studio.html
 - Gửi sticker chỉ xảy ra khi bạn bấm; không gửi hàng loạt, không tự thử lại. Cầu nối từ chối yêu cầu trùng.
 - Không vượt checkpoint hoặc cơ chế bảo mật của Facebook; nếu Meta yêu cầu xác minh, hãy làm trong Facebook.
 - Studio tham khảo ý tưởng tính năng từ một công cụ khác nhưng không sao chép mã; dự án không chứa thành phần Zalo.
+
+## Lỗi đã sửa ở 0.9.x
+
+- Studio không nạp được GIF (VideoFrame không có width/height), lưu nhầm bản xuất cũ, giá trị cắt đầu/cuối còn sót khi đổi nguồn, WebM từ MediaRecorder bị lấy sai thời lượng.
+- GrabCut: tọa độ sai khi crop/zoom, thao tác phá hủy ảnh gốc trước khi tách, nét cọ không được ghi nhận, cỡ cọ 0 bị đổi thành 4.
+- Picker: popup tự đóng khi Facebook cuộn danh sách tin nhắn (nay chỉ đặt lại vị trí).
+- install.bat chỉ nhận Python 3.11; nay nhận 3.11–3.13.
+- build-portable.ps1: lỗi `git ls-files` bị bỏ qua làm thư mục source rỗng.
+
+## Gửi thật: các bước cần bạn
+
+Thứ tự đề nghị: (1) sticker tĩnh, (2) WebP động, (3) từ GIF, (4) từ video — dùng mục kiểm thử ở trang cài đặt, gửi cho chính bạn nếu được. Sau đó thử trong chat: cá nhân E2EE, nhóm, facebook.com/messages, cửa sổ chat nổi, hai cửa sổ cùng lúc. Chỉ bạn quan sát được kết quả hiển thị trên điện thoại và máy tính.

@@ -49,9 +49,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .bg-dark { background: #1e1e1e; }
 .bg-light { background: #ffffff; }
 #previewCanvas { display: block; max-width: 100%; height: auto; touch-action: none; background: transparent; }
-.grabcut-box { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-.grab-hint { font-size: 0.85rem; color: var(--muted); margin-top: 6px; }
-.progress-wrap { margin: 10px 0; }
 .status { margin-top: 10px; font-size: 0.9rem; color: var(--muted); min-height: 1.4em; }
 .export-info { margin-top: 10px; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; }
 hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
@@ -63,3 +60,15 @@ hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 .lib-item img { width: 96px; height: 96px; object-fit: contain; display: block; margin: 0 auto 6px; background-image: linear-gradient(45deg, #ccc 25%, transparent 25%), linear-gradient(-45deg, #ccc 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ccc 75%), linear-gradient(-45deg, transparent 75%, #ccc 75%); background-size: 12px 12px; background-color: #eee; }
 .lib-item .name { font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-item .badge { font-size: 0.65rem; color: var(--muted); }
+dialog.cutout { overflow: auto;  width: min(1100px, 96vw); max-height: 96vh; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); }
+dialog.cutout::backdrop { background: rgba(0,0,0,0.5); }
+.cutout-head { display: flex; align-items: baseline; gap: 12px; }
+.cutout-head h2 { margin: 0; font-size: 1.1rem; }
+.cutout-body { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; }
+.cut-stage-wrap { position: relative; flex: 1 1 320px; max-width: 420px; }
+#cutStage { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; border: 1px solid var(--border); background: #222; }
+.cut-side { flex: 1 1 200px; min-width: 200px; display: flex; flex-direction: column; gap: 8px; }
+.cut-side fieldset { border: 1px solid var(--border); border-radius: 6px; }
+.brush-cursor { position: fixed; pointer-events: none; border: 2px solid; border-radius: 50%; }
+.cut-result-wrap { flex: 1 1 320px; max-width: 420px; align-self: flex-start; padding: 6px; border: 1px solid var(--border); border-radius: 8px; display: flex; justify-content: center; }
+#cutResult { display: block; width: 100%; height: auto; }

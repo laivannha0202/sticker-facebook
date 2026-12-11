@@ -4,6 +4,8 @@ Push-Location -LiteralPath $root
 try {
     if (Test-Path -LiteralPath (Join-Path $root 'dist/StickerNhaLam/bridge/private')) { throw 'Build output has runtime data. Preserve it and use a new build directory before rebuilding.' }
     $python = Join-Path $root 'bridge/.venv/Scripts/python.exe'
+    & $python -c "import PyInstaller" 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller is missing from bridge/.venv. Run: bridge\.venv\Scripts\python.exe -m pip install pyinstaller' }
     $worker = Join-Path $root 'bridge/u2net-worker.py'
     & $python -m PyInstaller --noconfirm --onedir --name StickerNhaLam --distpath dist --workpath build/portable --specpath build --add-data "$worker;." --collect-all onnxruntime --collect-all cv2 --hidden-import numpy --hidden-import PIL.Image --hidden-import PIL.ImageOps scripts/portable-launcher.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
@@ -22,7 +24,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'scripts/PORTABLE-README.txt') -Destination (Join-Path $target 'HUONG-DAN.txt')
     foreach ($name in @('Start-Background.vbs','Enable-Autostart.vbs','Disable-Autostart.vbs')) { Copy-Item -LiteralPath (Join-Path $root "scripts/$name") -Destination $target }
     # Include source without personal runtime files, including current uncommitted edits.
-    foreach ($name in (git ls-files --cached --others --exclude-standard)) {
+    $sourceFiles = git ls-files --cached --others --exclude-standard
+    if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed; the source snapshot needs a git checkout.' }
+    foreach ($name in $sourceFiles) {
         $destination = Join-Path (Join-Path $target 'source') $name
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $destination

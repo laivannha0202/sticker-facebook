@@ -91,21 +91,10 @@
           </div>
           <div class="row wrap">
             <button id="btnBgPlain" type="button">Tách nền trơn (biên)</button>
-            <button id="btnBgAi" type="button">Tách nền AI (u2net, cần bridge+Python)</button>
+            <button id="btnOpenCutout" type="button">Tách nền thủ công…</button>
           </div>
-          <div class="grabcut-box">
-            <h3>GrabCut (ảnh đơn / khung hiện tại)</h3>
-            <p class="muted small">Vẽ hình chữ nhật chọn vùng trước (kéo trên xem trước). Giữ Shift + kéo để vẽ nét giữ, Alt/Option + kéo để vẽ nét xóa. Sau đó bấm "Chạy GrabCut".</p>
-            <div class="row wrap">
-              <button id="btnGrabStart" type="button">Bắt đầu vẽ vùng chữ nhật</button>
-              <button id="btnGrabRun" type="button">Chạy GrabCut</button>
-              <button id="btnGrabClear" type="button">Xóa nét</button>
-            </div>
-            <div class="grab-hint" id="grabHint">Chưa chọn vùng.</div>
-          </div>
-          <div class="progress-wrap" id="aiProgressWrap" hidden>
-            <label>Tiến trình AI <progress id="aiProgress" value="0" max="100"></progress> <span id="aiProgressText">0%</span></label>
-            <button id="btnAiCancel" type="button">Hủy</button>
+          <div class="row">
+            <label class="field">Bo góc xuất (px, 0 = không) <input id="cornerRadius" type="number" min="0" max="256" value="0"></label>
           </div>
           <div class="status" id="createStatus" role="status" aria-live="polite"></div>
         </section>
@@ -152,12 +141,61 @@
       </div>
     </section>
   </main>
+  <dialog id="cutoutDialog" class="cutout">
+    <div class="cutout-head">
+      <h2>Tách nền thủ công</h2>
+      <span class="muted small" id="cutSize"></span>
+    </div>
+    <div class="cutout-body">
+      <div class="cut-stage-wrap">
+        <canvas id="cutStage" aria-label="Vùng chỉnh sửa"></canvas>
+        <div id="brushCursor" class="brush-cursor" hidden></div>
+      </div>
+    <div class="cut-result-wrap bg-grid" id="cutResultWrap">
+      <canvas id="cutResult" aria-label="Kết quả tách nền"></canvas>
+    </div>
+      <div class="cut-side">
+        <fieldset>
+          <legend>Công cụ</legend>
+          <label><input type="radio" name="cutTool" value="rect" checked> Khung chữ nhật</label>
+          <label><input type="radio" name="cutTool" value="keep"> Cọ giữ</label>
+          <label><input type="radio" name="cutTool" value="erase"> Cọ xóa</label>
+        </fieldset>
+        <label class="field">Cỡ cọ <input id="brushSize" type="range" min="1" max="60" value="4"><span id="brushSizeVal">4</span></label>
+        <div class="row wrap">
+          <button id="btnUndo" type="button">Hoàn tác</button>
+          <button id="btnRedo" type="button">Làm lại</button>
+        </div>
+        <div class="row wrap">
+          <button id="btnClearStrokes" type="button">Xóa nét</button>
+          <button id="btnClearRect" type="button">Xóa khung</button>
+        </div>
+        <div class="row wrap">
+          <button id="btnCutGrab" type="button">Chạy GrabCut</button>
+          <button id="btnCutAi" type="button">Tách AI (u2net)</button>
+        </div>
+        <fieldset>
+          <legend>Nền xem kết quả</legend>
+          <label><input type="radio" name="cutbg" value="grid" checked> Caro</label>
+          <label><input type="radio" name="cutbg" value="dark"> Tối</label>
+          <label><input type="radio" name="cutbg" value="light"> Sáng</label>
+        </fieldset>
+        <p class="muted small" id="cutHint"></p>
+        <div class="status" id="cutStatus" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="row">
+      <button id="btnCutApply" type="button" disabled>Áp dụng</button>
+      <button id="btnCutCancel" type="button">Hủy</button>
+    </div>
+  </dialog>
 
   <script src="library.js"></script>
   <script src="image.js"></script>
   <script src="chat-recipient.js"></script>
   <script src="webp-info.js"></script>
   <script src="studio-frames.js"></script>
+  <script src="studio-cutout.js"></script>
   <script src="studio.js"></script>
 </body>
 </html>

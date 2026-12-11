@@ -182,7 +182,7 @@
   let dragCrop=false, dragStart=null;
   const pvCanvas=$('#previewCanvas');
   pvCanvas.addEventListener('pointerdown',e=>{
-    if(!frames.length||grabMode==='rect')return;
+    if(!frames.length)return;
     dragCrop=true;dragStart={x:e.clientX,y:e.clientY,cx:crop.x,cy:crop.y};
     pvCanvas.setPointerCapture(e.pointerId);
   });
@@ -247,14 +247,14 @@
     try{
       if(f.size>MAX_SRC_MB*1024*1024){setStatus('Tệp quá lớn (>100 MB).',true);return;}
       const t=f.type;
-      if(t==='image/gif'){await loadGifFile(f);return;}
+      if(t==='image/gif'){await loadGifFile(f);setStatus('Đã nạp '+f.name);return;}
       if(t==='image/webp'){
         // try animated first
-        await loadAnimatedWebpFile(f).catch(()=>loadImageFile(f));
+        await loadAnimatedWebpFile(f).catch(()=>loadImageFile(f));setStatus('Đã nạp '+f.name);
         return;
       }
-      if(t.startsWith('video/')){await loadVideoFile(f);return;}
-      if(t.startsWith('image/')){await loadImageFile(f);return;}
+      if(t.startsWith('video/')){await loadVideoFile(f);setStatus('Đã nạp '+f.name);return;}
+      if(t.startsWith('image/')){await loadImageFile(f);setStatus('Đã nạp '+f.name);return;}
       setStatus('Định dạng không hỗ trợ: '+t,true);
     }catch(e){setStatus('Lỗi nạp tệp: '+(e.message||e),true);console.error(e);}
   }
@@ -269,6 +269,7 @@
     const outSize=clamp(parseInt($('#outSize').value,10)||512,128,512);
     const outlinePx=Math.max(0,Math.floor(parseInt($('#outline').value,10)||0));
     const outlineCol=hexToRgb($('#outlineColor').value||'#ffffff');
+    const cornerPx=clamp(parseInt($('#cornerRadius').value,10)||0,0,256);
     // build timeline
     const baseFrames=frames.map(f=>({delayMs:f.delayMs||80,src:f.srcCanvas}));
     const t=StudioFrames.buildTimeline(baseFrames,{
@@ -295,6 +296,10 @@
         const id=sctx.getImageData(0,0,outSize,outSize);
         const out=StudioFrames.outlineAlpha(id.data,outSize,outSize,outlinePx,outlineCol);
         sctx.putImageData(new ImageData(out,outSize,outSize),0,0);
+      }
+      if(cornerPx>0){
+        const cd=sctx.getImageData(0,0,outSize,outSize);
+        sctx.putImageData(new ImageData(StudioFrames.roundCornerAlpha(cd.data,outSize,outSize,cornerPx),outSize,outSize),0,0);
       }
       // convert to PNG dataURL
       const dataUrl=await new Promise(res=>sq.toBlob(b=>{const r=new FileReader();r.onload=()=>res(r.result);r.readAsDataURL(b);},'image/png'));
@@ -381,146 +386,187 @@
     sctx.drawImage(c,(outSize-dw)/2,(outSize-dh)/2,dw,dh);
     return sq;
   }
-  async function applyBgRemoveToCurrentFrame(useGrabcut,grabData){
+  // Tách nền trơn cục bộ, áp cho mọi khung (các khung dùng chung vùng cắt).
+  function applyPlainEdgeRemoval(){
     if(!frames.length)throw new Error('Chưa có khung.');
     const outSize=clamp(parseInt($('#outSize').value,10)||512,128,512);
     bakeGeometry();
-    if(!useGrabcut){
-      // Tách nền trơn cục bộ áp cho mọi khung (các khung dùng chung vùng cắt).
-      for(const f of frames){
-        const sq=letterboxSquare(f.srcCanvas,outSize);
-        const sctx=sq.getContext('2d');
-        const id=sctx.getImageData(0,0,outSize,outSize);
-        const out=StickerPixels.removeEdgeBackground(id.data,outSize,outSize,28,{softness:6});
-        sctx.putImageData(new ImageData(out,outSize,outSize),0,0);
-        f.srcCanvas=sq;
-      }
-      initCrop();renderPreview();
-      return;
+    for(const f of frames){
+      const sq=letterboxSquare(f.srcCanvas,outSize);
+      const sctx=sq.getContext('2d');
+      const id=sctx.getImageData(0,0,outSize,outSize);
+      const out=StickerPixels.removeEdgeBackground(id.data,outSize,outSize,28,{softness:6});
+      sctx.putImageData(new ImageData(out,outSize,outSize),0,0);
+      f.srcCanvas=sq;
     }
-    const sq=letterboxSquare(currentSrc(),outSize);
-    const body={image:sq.toDataURL('image/png'),method:grabData?.method,rect:grabData?.rect,strokes:grabData?.strokes};
-    const r=await chrome.runtime.sendMessage({type:'bridge-call',path:'/remove-background',method:'POST',body});
-    if(chrome.runtime.lastError)throw new Error(chrome.runtime.lastError.message);
-    if(!r||!r.ok)throw new Error((r&&r.error)||'Lỗi bridge');
-    const outUrl=r.data?.image;if(!outUrl)throw new Error('Không nhận được ảnh');
-    const img2=new Image();
-    await new Promise((res,rej)=>{img2.onload=res;img2.onerror=rej;img2.src=outUrl;});
-    const nc2=document.createElement('canvas');nc2.width=img2.width;nc2.height=img2.height;
-    nc2.getContext('2d').drawImage(img2,0,0);
-    frames[frameIdx].srcCanvas=nc2;initCrop();renderPreview();
+    initCrop();renderPreview();
   }
-  $('#btnBgPlain').onclick=async()=>{
+  $('#btnBgPlain').onclick=()=>{
     if(!frames.length){setStatus('Chưa có khung.',true);return;}
     setStatus('Đang tách nền trơn…');
-    try{await applyBgRemoveToCurrentFrame(false);setStatus('Đã tách nền trơn (tất cả khung).');}
+    try{applyPlainEdgeRemoval();setStatus('Đã tách nền trơn (tất cả khung).');}
     catch(e){setStatus('Lỗi: '+(e.message||e),true);}
   };
-  let grabMode=null, grabRect=null, grabStrokes=[], grabDrawing=false, grabStartPt=null;
-  $('#btnGrabStart').onclick=()=>{
-    if(!frames.length){setStatus('Chưa có khung.',true);return;}
-    grabMode='rect';grabRect=null;grabStrokes=[];$('#grabHint').textContent='Đang vẽ vùng chữ nhật: kéo trên xem trước.';
-    setStatus('Kéo chuột trên vùng xem trước để vẽ chữ nhật.');
-  };
-  $('#previewCanvas').addEventListener('pointerdown',e=>{
-    if(grabMode!=='rect')return;
-    const rect=$('#previewCanvas').getBoundingClientRect();
-    const k=$('#previewCanvas').width/rect.width;grabStartPt={x:(e.clientX-rect.left)*k,y:(e.clientY-rect.top)*k};grabDrawing=true;
-    $('#previewCanvas').setPointerCapture(e.pointerId);
-  });
-  $('#previewCanvas').addEventListener('pointermove',e=>{
-    if(!grabDrawing||grabMode!=='rect'||!grabStartPt)return;
-    const rect=$('#previewCanvas').getBoundingClientRect();
-    const k=$('#previewCanvas').width/rect.width;const x=(e.clientX-rect.left)*k,y=(e.clientY-rect.top)*k;
-    grabRect={x1:Math.min(grabStartPt.x,x),y1:Math.min(grabStartPt.y,y),x2:Math.max(grabStartPt.x,x),y2:Math.max(grabStartPt.y,y)};
-    renderPreviewWithGrab();
-  });
-  $('#previewCanvas').addEventListener('pointerup',e=>{
-    if(grabMode==='rect'){grabDrawing=false;grabMode=null;$('#grabHint').textContent=grabRect?`Đã chọn vùng ${Math.round(grabRect.x2-grabRect.x1)}×${Math.round(grabRect.y2-grabRect.y1)} (px xem trước)`: 'Chưa chọn vùng.';}
-    try{$('#previewCanvas').releasePointerCapture(e.pointerId);}catch{}
-  });
-  function renderPreviewWithGrab(){
-    renderPreview();
-    if(!grabRect)return;
-    const ctx=$('#previewCanvas').getContext('2d');
-    ctx.save();ctx.strokeStyle='#22c55e';ctx.setLineDash([6,4]);ctx.lineWidth=2;
-    ctx.strokeRect(grabRect.x1,grabRect.y1,grabRect.x2-grabRect.x1,grabRect.y2-grabRect.y1);
-    ctx.restore();
+  // Trình tách nền thủ công: khung chữ nhật, cọ giữ/xóa, hoàn tác; kết quả xem trước rồi mới áp dụng.
+  const SC=StudioCutout;
+  const cutDialog=$('#cutoutDialog'),cutStage=$('#cutStage'),cutResult=$('#cutResult'),cutResultWrap=$('#cutResultWrap'),cutCursor=$('#brushCursor');
+  let cut=null;
+  const cutState=()=>cut.history.current();
+  const cutTool=()=>document.querySelector('input[name="cutTool"]:checked').value;
+  function cutSetStatus(msg,isErr){const el=$('#cutStatus');el.textContent=msg||'';el.style.color=isErr?'#dc2626':'';}
+  function cutUpdateControls(){
+    const busy=cut.busy,s=cutState();
+    $('#btnUndo').disabled=busy||!cut.history.canUndo();
+    $('#btnRedo').disabled=busy||!cut.history.canRedo();
+    $('#btnClearStrokes').disabled=busy||!s.strokes.length;
+    $('#btnClearRect').disabled=busy||!s.rect;
+    $('#btnCutGrab').disabled=busy||!SC.isValidRect(s.rect,cut.W,cut.H);
+    $('#btnCutAi').disabled=busy;
+    $('#btnCutApply').disabled=busy||!cut.pending;
+    $('#btnCutCancel').disabled=busy;
+    cutDialog.querySelectorAll('input').forEach(i=>{i.disabled=busy;});
   }
-  $('#btnGrabClear').onclick=()=>{grabRect=null;grabStrokes=[];$('#grabHint').textContent='Đã xóa vùng/nét.';renderPreview();};
-  $('#btnGrabRun').onclick=async()=>{
-    if(!frames.length){setStatus('Chưa có khung.',true);return;}
-    if(!grabRect){setStatus('Hãy vẽ vùng chữ nhật trước (Bắt đầu vẽ vùng chữ nhật).',true);return;}
-    setStatus('Đang chạy GrabCut qua bridge…');
-    try{
-      // map preview rect to output canvas coords (approx by using outSize scale) - simplified: pass rect in output space
-      const outSize=clamp(parseInt($('#outSize').value,10)||512,128,512);
-      const pCanvas=$('#previewCanvas');
-      const scaleX=outSize/pCanvas.width, scaleY=outSize/pCanvas.height;
-      const rect=[Math.round(grabRect.x1*scaleX),Math.round(grabRect.y1*scaleY),Math.round((grabRect.x2-grabRect.x1)*scaleX),Math.round((grabRect.y2-grabRect.y1)*scaleY)];
-      await applyBgRemoveToCurrentFrame(true,{method:'grabcut',rect,strokes:grabStrokes});
-      setStatus('Đã chạy GrabCut (khung hiện tại).');
-    }catch(e){setStatus('Lỗi GrabCut: '+(e.message||e),true);}
-  };
-  let aiCancelFlag=false;
-  $('#btnAiCancel').onclick=()=>{aiCancelFlag=true;};
-  $('#btnBgAi').onclick=async()=>{
-    if(!frames.length){setStatus('Chưa có khung.',true);return;}
-    const animated=frames.length>1;
-    if(animated && frames.length>30){
-      setStatus('Nguồn động có >30 khung. Chỉ hỗ trợ AI từng khung cho tối đa 30 khung. Hãy cắt/giảm khung trước.',true);
-      return;
+  function cutDrawStage(){
+    const ctx=cutStage.getContext('2d');
+    ctx.clearRect(0,0,cut.W,cut.H);
+    ctx.drawImage(cut.base,0,0);
+    const s=cutState();
+    const strokes=cut.drag&&cut.drag.kind==='stroke'?[...s.strokes,cut.drag.stroke]:s.strokes;
+    ctx.lineCap='round';ctx.lineJoin='round';
+    for(const st of strokes){
+      ctx.strokeStyle=st.keep?'rgba(34,197,94,0.5)':'rgba(239,68,68,0.5)';
+      ctx.fillStyle=ctx.strokeStyle;
+      ctx.lineWidth=st.r*2;
+      if(st.points.length===1){const p=st.points[0];ctx.beginPath();ctx.arc(p.x+0.5,p.y+0.5,st.r,0,Math.PI*2);ctx.fill();continue;}
+      ctx.beginPath();
+      st.points.forEach((p,i)=>{if(i)ctx.lineTo(p.x+0.5,p.y+0.5);else ctx.moveTo(p.x+0.5,p.y+0.5);});
+      ctx.stroke();
     }
-    aiCancelFlag=false;
-    $('#aiProgressWrap').hidden=false;$('#aiProgress').value=0;$('#aiProgressText').textContent='0%';
-    setStatus('Đang tách nền AI (u2net)…');
+    const rect=cut.drag&&cut.drag.kind==='rect'?SC.rectFromPoints(cut.drag.a,cut.drag.b,cut.W,cut.H):s.rect;
+    if(rect){
+      ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle='#facc15';ctx.lineWidth=Math.max(2,cut.W/200);
+      ctx.strokeRect(rect.x,rect.y,rect.w,rect.h);ctx.restore();
+    }
+  }
+  function cutDrawResult(){
+    const ctx=cutResult.getContext('2d');
+    ctx.clearRect(0,0,cut.W,cut.H);
+    if(cut.pending)ctx.drawImage(cut.pending,0,0);
+    $('#cutHint').textContent=cut.pending?'Đang xem kết quả. Mọi thay đổi vùng sẽ bỏ kết quả này.':'Khung xanh cọ giữ, đỏ cọ xóa, vàng khung chữ nhật.';
+  }
+  function cutInvalidate(){cut.pending=null;cutDrawResult();cutDrawStage();cutUpdateControls();}
+  function cutPush(next){cut.history.push(next);cut.capped=false;cutInvalidate();}
+  function cutUndo(){if(!cut.busy&&cut.history.undo())cutInvalidate();}
+  function cutRedo(){if(!cut.busy&&cut.history.redo())cutInvalidate();}
+  const cutPoint=e=>SC.clientToImage(e.clientX,e.clientY,cutStage.getBoundingClientRect(),cut.W,cut.H);
+  function cutMoveCursor(e){
+    const tool=cutTool();
+    cutCursor.hidden=tool==='rect'||cut.busy;
+    if(cutCursor.hidden)return;
+    const d=SC.brushScreenRadius(cut.brush,cutStage.getBoundingClientRect(),cut.W)*2;
+    cutCursor.style.width=d+'px';cutCursor.style.height=d+'px';
+    cutCursor.style.left=(e.clientX-d/2)+'px';cutCursor.style.top=(e.clientY-d/2)+'px';
+    cutCursor.style.borderColor=tool==='keep'?'#22c55e':'#ef4444';
+  }
+  cutStage.addEventListener('pointerdown',e=>{
+    if(!cut||cut.busy||e.button!==0)return;
+    const p=cutPoint(e),tool=cutTool();
+    cut.capped=false;
+    cut.drag=tool==='rect'?{kind:'rect',a:p,b:p}:{kind:'stroke',stroke:{keep:tool==='keep',r:cut.brush,points:[SC.pixelOf(p,cut.W,cut.H)]}};
+    cutStage.setPointerCapture(e.pointerId);
+    cutMoveCursor(e);cutDrawStage();
+  });
+  cutStage.addEventListener('pointermove',e=>{
+    if(!cut)return;
+    cutMoveCursor(e);
+    if(!cut.drag)return;
+    const p=cutPoint(e);
+    if(cut.drag.kind==='rect'){cut.drag.b=p;}
+    else if(SC.countPoints(cutState().strokes)+cut.drag.stroke.points.length>=SC.MAX_POINTS){
+      if(!cut.capped){cut.capped=true;cutSetStatus('Đã đạt 2500 điểm nét. Hoàn tác bớt để vẽ tiếp.',true);}
+    }else SC.appendPoint(cut.drag.stroke,SC.pixelOf(p,cut.W,cut.H));
+    cutDrawStage();
+  });
+  function cutRelease(e){
+    if(!cut||!cut.drag)return;
+    const d=cut.drag;cut.drag=null;
+    try{cutStage.releasePointerCapture(e.pointerId);}catch{}
+    if(d.kind==='rect'){
+      const rect=SC.rectFromPoints(d.a,d.b,cut.W,cut.H);
+      if(!SC.isValidRect(rect,cut.W,cut.H)){cutSetStatus('Khung chưa hợp lệ: phải lớn hơn và chừa nền bên ngoài.',true);cutDrawStage();return;}
+      cutPush({rect,strokes:cutState().strokes});
+    }else if(d.stroke.points.length){
+      cutPush({rect:cutState().rect,strokes:[...cutState().strokes,d.stroke]});
+    }else cutDrawStage();
+  }
+  cutStage.addEventListener('pointerup',cutRelease);
+  cutStage.addEventListener('pointercancel',cutRelease);
+  cutStage.addEventListener('pointerleave',()=>{if(!cut||!cut.drag)cutCursor.hidden=true;});
+  document.querySelectorAll('input[name="cutTool"]').forEach(r=>r.addEventListener('change',()=>{cutCursor.hidden=true;cutDrawStage();}));
+  document.querySelectorAll('input[name="cutbg"]').forEach(r=>r.addEventListener('change',()=>{cutResultWrap.className='cut-result-wrap bg-'+r.value;}));
+  $('#brushSize').addEventListener('input',e=>{cut.brush=SC.clampBrush(e.target.value);$('#brushSizeVal').textContent=cut.brush;});
+  $('#btnUndo').onclick=cutUndo;
+  $('#btnRedo').onclick=cutRedo;
+  $('#btnClearStrokes').onclick=()=>{if(!cut.busy)cutPush({rect:cutState().rect,strokes:[]});};
+  $('#btnClearRect').onclick=()=>{if(!cut.busy)cutPush({rect:null,strokes:cutState().strokes});};
+  $('#btnCutGrab').onclick=()=>cutRun('grabcut');
+  $('#btnCutAi').onclick=()=>cutRun('u2net');
+  $('#btnCutApply').onclick=cutApply;
+  $('#btnCutCancel').onclick=()=>{if(!cut.busy)cutDialog.close();};
+  cutDialog.addEventListener('cancel',e=>{if(cut&&cut.busy)e.preventDefault();});
+  cutDialog.addEventListener('close',()=>{cut=null;});
+  document.addEventListener('keydown',e=>{
+    if(!cut||cut.busy||!cutDialog.open)return;
+    const a=SC.historyShortcut(e);if(!a)return;
+    e.preventDefault();
+    if(a==='undo')cutUndo();else cutRedo();
+  });
+  function openCutout(){
+    if(!frames.length){setStatus('Chưa có khung.',true);return;}
+    const outSize=clamp(parseInt($('#outSize').value,10)||512,128,512);
+    const base=letterboxSquare(getCroppedTransformedCanvas(currentSrc()),outSize);
+    cut={base,W:base.width,H:base.height,history:SC.createHistory({rect:null,strokes:[]}),drag:null,pending:null,busy:false,capped:false,brush:SC.clampBrush($('#brushSize').value)};
+    cutStage.width=cut.W;cutStage.height=cut.H;cutResult.width=cut.W;cutResult.height=cut.H;
+    $('#cutSize').textContent=`${cut.W}×${cut.H}px`;
+    $('#brushSizeVal').textContent=cut.brush;
+    cutResultWrap.className='cut-result-wrap bg-'+(document.querySelector('input[name="cutbg"]:checked')?.value||'grid');
+    cutDialog.showModal();
+    cutDrawStage();cutDrawResult();cutUpdateControls();
+    cutSetStatus(frames.length>1?`Nguồn động: kết quả chỉ áp dụng cho khung ${frameIdx+1}/${frames.length}.`:'Vẽ khung quanh chủ thể rồi chạy GrabCut, hoặc tách AI.');
+  }
+  $('#btnOpenCutout').onclick=openCutout;
+  async function cutRun(method){
+    const cur=cut;
+    if(cur.busy)return;
+    cur.busy=true;cutUpdateControls();
+    cutSetStatus(method==='grabcut'?'Đang chạy GrabCut qua bridge…':'Đang tách nền AI (u2net)…');
     try{
-      bakeGeometry();
-      if(!animated){
-        const src=currentSrc();const c=getCroppedTransformedCanvas(src);
-        const outSize=clamp(parseInt($('#outSize').value,10)||512,128,512);
-        const sq=document.createElement('canvas');sq.width=outSize;sq.height=outSize;
-        const sc=Math.min(outSize/c.width,outSize/c.height),dw=c.width*sc,dh=c.height*sc;
-        sq.getContext('2d').drawImage(c,(outSize-dw)/2,(outSize-dh)/2,dw,dh);
-        const dataUrl=sq.toDataURL('image/png');
-        const r=await chrome.runtime.sendMessage({type:'bridge-call',path:'/remove-background',method:'POST',body:{image:dataUrl,method:'u2net'}});
-        if(chrome.runtime.lastError)throw new Error(chrome.runtime.lastError.message);
-        if(!r||!r.ok)throw new Error((r&&r.error)||'Lỗi bridge');
-        const outUrl=r.data?.image;const img2=new Image();
-        await new Promise((res,rej)=>{img2.onload=res;img2.onerror=rej;img2.src=outUrl;});
-        const nc2=document.createElement('canvas');nc2.width=img2.width;nc2.height=img2.height;nc2.getContext('2d').drawImage(img2,0,0);
-        frames[frameIdx].srcCanvas=nc2;initCrop();renderPreview();
-        setStatus('Đã tách nền AI (khung hiện tại).');
-      }else{
-        const outSize=clamp(parseInt($('#outSize').value,10)||512,128,512);
-        for(let i=0;i<frames.length;i++){
-          if(aiCancelFlag){setStatus('Đã hủy tách nền AI.',true);break;}
-          const c=getCroppedTransformedCanvas(frames[i].srcCanvas);
-          const sq=document.createElement('canvas');sq.width=outSize;sq.height=outSize;
-          const sc=Math.min(outSize/c.width,outSize/c.height),dw=c.width*sc,dh=c.height*sc;
-          sq.getContext('2d').clearRect(0,0,outSize,outSize);
-          sq.getContext('2d').drawImage(c,(outSize-dw)/2,(outSize-dh)/2,dw,dh);
-          const dataUrl=sq.toDataURL('image/png');
-          const r=await chrome.runtime.sendMessage({type:'bridge-call',path:'/remove-background',method:'POST',body:{image:dataUrl,method:'u2net'}});
-          if(chrome.runtime.lastError)throw new Error(chrome.runtime.lastError.message);
-          if(!r||!r.ok)throw new Error((r&&r.error)||'Lỗi bridge (khung '+(i+1)+'): '+((r&&r.error)||''));
-          const outUrl=r.data?.image;const img2=new Image();
-          await new Promise((res,rej)=>{img2.onload=res;img2.onerror=rej;img2.src=outUrl;});
-          const nc2=document.createElement('canvas');nc2.width=img2.width;nc2.height=img2.height;nc2.getContext('2d').drawImage(img2,0,0);
-          frames[i].srcCanvas=nc2;
-          const pct=Math.round(((i+1)/frames.length)*100);$('#aiProgress').value=pct;$('#aiProgressText').textContent=pct+'%';
-        }
-        initCrop();renderPreview();if(!aiCancelFlag)setStatus('Đã tách nền AI cho tất cả khung (đến 30).');
-      }
+      const body={image:cur.base.toDataURL('image/png'),method};
+      if(method==='grabcut'){const s=cutState();body.rect=[s.rect.x,s.rect.y,s.rect.w,s.rect.h];body.strokes=SC.toBridgeStrokes(s.strokes);}
+      const r=await chrome.runtime.sendMessage({type:'bridge-call',path:'/remove-background',method:'POST',body});
+      if(chrome.runtime.lastError)throw new Error(chrome.runtime.lastError.message);
+      if(!r||!r.ok)throw new Error((r&&r.error)||'Lỗi bridge');
+      const img=new Image();
+      await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=r.data.image;});
+      const pc=document.createElement('canvas');pc.width=cur.W;pc.height=cur.H;
+      pc.getContext('2d').drawImage(img,0,0,cur.W,cur.H);
+      cur.pending=pc;
+      cutSetStatus('Xem trước kết quả bên phải. Bấm Áp dụng để dùng, hoặc sửa thêm rồi chạy lại.');
     }catch(e){
-      const msg=(e&&e.message)||String(e);
-      if(/python|model|u2net|not found|ENOENT|không tìm thấy/i.test(msg)){
-        setStatus('Chưa cài Python/model u2net cho bridge. '+msg,true);
-      }else{
-        setStatus('Lỗi tách nền AI: '+msg,true);
-      }
-    }finally{$('#aiProgressWrap').hidden=true;}
-  };
+      cutSetStatus('Lỗi tách nền: '+((e&&e.message)||e),true);
+    }finally{
+      cur.busy=false;cutDrawResult();cutUpdateControls();
+    }
+  }
+  function cutApply(){
+    if(!cut||cut.busy||!cut.pending)return;
+    const pending=cut.pending,idx=frameIdx,n=frames.length;
+    cutDialog.close();
+    bakeGeometry();
+    frames[idx].srcCanvas=pending;
+    initCrop();renderPreview();resetExport();
+    setStatus(n>1?`Đã áp dụng cho khung ${idx+1}/${n}; các khung khác giữ nguyên.`:'Đã áp dụng tách nền thủ công.');
+  }
   // Library
   async function refreshPacksUI(){
     const index=await StickerLibrary.load();
