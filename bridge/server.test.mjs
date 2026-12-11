@@ -48,3 +48,7 @@ test('live test cannot send without a prepared one-time confirmation',async()=>{
  assert.equal((await request('/live-test/send',{method:'POST',body:{token:'x'}})).status,409);
  assert.equal((await request('/live-test/prepare',{method:'POST',body:{recipientId:'1',webp:''}})).status,409);
 });
+test('send status for an unknown requestId is 404 and resolve validates input',async()=>{
+ assert.equal((await request('/send-status?id=nope-nope-nope')).status,404);
+ assert.equal((await request('/send-resolve',{method:'POST',body:{requestId:'nope-nope-nope',outcome:'seen'}})).status,404);
+});

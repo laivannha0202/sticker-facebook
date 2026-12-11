@@ -18,7 +18,7 @@ function render(){
   if(!report)setRow('bridge','','Đang kiểm tra…');
   else if(b.code==='BRIDGE_UNREACHABLE')setRow('bridge','err','Không chạy. Mở start.bat và giữ cửa sổ đó.');
   else if(b.paired===false)setRow('bridge','err','Sai khóa ghép cặp (BRIDGE_NOT_PAIRED).');
-  else if(b.code)setRow('bridge','warn',b.code==='BRIDGE_TIMEOUT'?'Đang bận (có thể đang đăng nhập Meta).':'Lỗi: '+b.code);
+  else if(b.code)setRow('bridge','warn',b.code==='BRIDGE_TIMEOUT'?'Cổng mở nhưng cầu nối không phản hồi.':'Lỗi: '+b.code);
   else setRow('bridge','ok','Đang chạy · 127.0.0.1:17839');
   // Meta
   const bridgeOk=report&&!b.code;
@@ -36,6 +36,15 @@ function render(){
   else if(f&&f.stage==='e2ee')setRow('e2ee','err','Thất bại ('+f.code+')');
   else if(f)setRow('e2ee','','Chưa thử (lỗi xảy ra trước E2EE).');
   else setRow('e2ee','','Chưa kết nối.');
+  // Lần gửi gần nhất: 'submitted' chỉ là đã gửi lệnh; unknown cần người dùng kiểm tra chat.
+  const job=b.sendJob;
+  $('send-check').hidden=!job||!['unknown','sending','pending','preparing'].includes(job.stage);
+  if(!job)setRow('send','','Chưa có lần gửi nào.');
+  else if(job.stage==='verified')setRow('send','ok','Đã được bạn xác nhận trong chat.');
+  else if(job.stage==='submitted')setRow('send','ok','Đã gửi lệnh lên Meta (chưa tự xác minh đã giao). Hãy xem chat.');
+  else if(job.stage==='failed')setRow('send','err','Thất bại: '+(job.code||'')+'.');
+  else if(job.stage==='unknown')setRow('send','warn','Chưa xác định ('+(job.code||'')+'). Kiểm tra chat trước khi gửi lại; xác nhận trong Cài đặt & thử gửi.');
+  else setRow('send','pending','Đang gửi…');
   // Quyền + phiên
   if(!report)setRow('perm','','Đang kiểm tra…');
   else{
@@ -96,6 +105,7 @@ $('connect').onclick=()=>guarded('Đang xin quyền và kết nối…',async()=
 });
 $('disconnect').onclick=()=>guarded('Đang ngắt kết nối…',()=>send('bridge-disconnect'));
 $('diagnose').onclick=()=>guarded('Đang kiểm tra từng lớp…',async()=>{showLog=true;});
+$('send-check').onclick=()=>guarded('Đang hỏi trạng thái gửi…',async()=>{if(report?.bridge?.sendJob)await send('bridge-send-status',{requestId:report.bridge.sendJob.requestId});});
 $('logs').onclick=()=>{showLog=!showLog;render();};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(formatLog());$('note').textContent='Đã sao chép log đã lọc.';}catch{$('note').textContent='Không sao chép được.';}};
 $('studio').onclick=()=>send('open-studio').catch(e=>{$('note').textContent=e.message;});

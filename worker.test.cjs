@@ -7,7 +7,7 @@ function harness({permission=true,messengerOnly=false,loggedOut=false,ready=fals
  const context={importScripts(){},STICKER_BRIDGE_KEY:'test-only',AbortSignal,URL,Date,
   chrome:{tabs:{get:async()=>({url:currentUrl}),create:async(opts)=>{if(!context.__opens)context.__opens=[];context.__opens.push(opts);return {id:99};}},permissions:{contains:async()=>permission},cookies:{getAll:async({url,domain})=>loggedOut||(messengerOnly&&(url||domain).includes('facebook.com'))?[]:[{name:'c_user',value:'test-user'},{name:'xs',value:'test-session'}]},
    runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
-  fetch:async(url,options)=>{if(url.endsWith('/sticker')){sends++;if(!state.ready)return {ok:false,json:async()=>({error:'E2EE is not ready. Connect first.'})};}if(url.endsWith('/connect')){connects++;selectedPlatform=JSON.parse(options.body).platform;state={phase:'connecting',ready:false};}return {ok:true,json:async()=>({...state})};}
+  fetch:async(url,options)=>{if(url.endsWith('/sticker')){sends++;if(!state.ready)return {ok:false,json:async()=>({error:'E2EE is not ready. Connect first.'})};return {ok:true,json:async()=>({requestId:'req-00000001',stage:'submitted',messageId:'m'})};}if(url.endsWith('/connect')){connects++;selectedPlatform=JSON.parse(options.body).platform;state={phase:'connecting',ready:false};}return {ok:true,json:async()=>({...state})};}
  };
  vm.runInNewContext(fs.readFileSync(__dirname+'/worker.js','utf8'),context);
  return {send:(type,sender={id:'test',url:'chrome-extension://test/options.html',tab:{id:1}},payload={})=>new Promise(resolve=>listener({type,...payload},sender,resolve)),count:()=>connects,sends:()=>sends,platform:()=>selectedPlatform,opens:()=>context.__opens||[]};
@@ -75,4 +75,31 @@ test('open-studio creates a new tab to studio.html',async()=>{
  assert.equal(result.data.opened,true);
  assert.equal(h.opens().length,1);
  assert.match(h.opens()[0].url,/studio.html$/);
+});
+function sendHarness(handler){
+ let listener,calls=[];
+ const context={importScripts(){},STICKER_BRIDGE_KEY:'k',AbortSignal,URL,Date,setTimeout:(fn)=>setTimeout(fn,0),
+  chrome:{tabs:{get:async()=>({url:'https://www.messenger.com/e2ee/t/123'})},permissions:{contains:async()=>true},runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onStartup:{addListener(){}},onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}}},
+  fetch:async(url)=>{calls.push(url);const r=handler(url,calls.length);if(r instanceof Error)throw r;return {ok:r.status===undefined||r.status<400,status:r.status||200,json:async()=>r.body};}};
+ vm.runInNewContext(fs.readFileSync(__dirname+'/worker.js','utf8'),context);
+ return {calls,send:()=>new Promise(resolve=>listener({type:'bridge-sticker',threadId:'123',recipientId:'10001',webp:'x',requestId:'req-00000001'},{id:'test',tab:{id:1,url:'https://www.messenger.com/e2ee/t/123'}},resolve))};
+}
+test('HTTP timeout on /sticker polls the same requestId and never posts a second send',async()=>{
+ const timeout=Object.assign(new Error('t'),{name:'TimeoutError'});
+ const h=sendHarness(url=>url.endsWith('/sticker')?timeout:{body:{requestId:'req-00000001',stage:'submitted',messageId:'m'}});
+ const r=await h.send();assert.equal(r.ok,true);
+ assert.equal(h.calls.filter(u=>u.endsWith('/sticker')).length,1);assert.ok(h.calls.some(u=>u.includes('/send-status?id=req-00000001')));
+});
+test('HTTP timeout with no job on the bridge is reported as unknown, not as a plain failure, without resending',async()=>{
+ const timeout=Object.assign(new Error('t'),{name:'TimeoutError'});
+ const h=sendHarness(url=>url.endsWith('/sticker')?timeout:{status:404,body:{error:'x',code:'SEND_JOB_NOT_FOUND'}});
+ const r=await h.send();assert.equal(r.ok,false);assert.equal(r.code,'SEND_UNKNOWN');assert.equal(h.calls.filter(u=>u.endsWith('/sticker')).length,1);
+});
+test('unknown and failed jobs surface distinct codes; submitted is not called verified',async()=>{
+ const unknown=await sendHarness(()=>({body:{requestId:'req-00000001',stage:'unknown',code:'NATIVE_NO_RESPONSE',message:'Chưa rõ.'}})).send();
+ assert.equal(unknown.code,'SEND_UNKNOWN');
+ const failed=await sendHarness(()=>({body:{requestId:'req-00000001',stage:'failed',code:'SEND_UPLOAD_FAILED',message:'Lỗi tải.'}})).send();
+ assert.equal(failed.code,'SEND_UPLOAD_FAILED');
+ const ok=await sendHarness(()=>({body:{requestId:'req-00000001',stage:'submitted',messageId:'m'}})).send();
+ assert.equal(ok.data.stage,'submitted');
 });

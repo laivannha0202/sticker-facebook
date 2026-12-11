@@ -4,6 +4,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 if not exist bridge-config.js (echo [LOI] Chua cai dat. Chay install.bat truoc. & pause & exit /b 1)
 if not exist bridge\node_modules (echo [LOI] Thieu thu vien. Chay install.bat truoc. & pause & exit /b 1)
+node scripts\native\ensure-native.mjs || (pause & exit /b 1)
 netstat -ano | findstr /R /C:"127.0.0.1:17839 .*LISTENING" >nul && (echo Cau noi da chay san tren 127.0.0.1:17839. & pause & exit /b 0)
 title Sticker Nha Lam - cau noi (giu cua so nay mo)
 echo Thu muc extension can nap trong edge://extensions: %CD%

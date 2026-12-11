@@ -20,8 +20,9 @@
 <p><input id="lt-query" placeholder="Hoặc nhập tên/ID Facebook người nhận thử" maxlength="100" style="width:70%"> <button id="lt-search">Tìm</button></p>
 <select id="lt-recipients" size="4" style="width:100%" aria-label="Kết quả tìm người nhận"></select></fieldset>
 <fieldset id="lt-step3" disabled><legend>Sticker thử</legend>
-<select id="lt-sticker" aria-label="Chọn sticker thử"></select>
-<p><small>Nên chọn một sticker WebP/PNG tĩnh có nền trong suốt. Nếu thư viện trống, dùng sticker thử tự tạo bên dưới.</small></p>
+<div id="lt-sticker-list" role="radiogroup" aria-label="Chọn sticker thử" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;max-height:340px;overflow:auto"></div>
+<p id="lt-sticker-empty" class="muted" hidden>Thư viện trống. Tạo sticker trong Studio hoặc dùng sticker thử tự tạo bên dưới.</p>
+<p><small>Hiển thị toàn bộ thư viện (tĩnh, động, từ GIF/video). Sticker chưa gửi được sẽ nêu rõ lý do. WebP động hợp lệ được gửi nguyên bản, không vẽ lại.</small></p>
 <button id="lt-builtin">Dùng sticker thử tự tạo (nền trong suốt)</button>
 <p><button id="lt-prepare">Xem trước (chưa gửi)</button></p></fieldset>
 <div id="lt-review" hidden><h3>Đối chiếu trước khi gửi</h3><table id="lt-table"></table>
@@ -30,8 +31,9 @@
 <button id="lt-send" disabled>Gửi sticker thử</button></div>
 <div id="lt-verify" hidden><h3>Bạn quan sát được gì?</h3>
 <p id="lt-sent-info"></p>
+<div id="lt-resolve" hidden><p>Kết quả gửi chưa xác định. Mở cuộc trò chuyện rồi cho biết:</p><button id="lt-seen">Tôi thấy sticker trong chat</button> <button id="lt-not-seen">Không thấy sticker</button> <button id="lt-refresh">Kiểm tra lại trạng thái</button></div>
 <div id="lt-questions"></div><button id="lt-record">Ghi kết quả</button></div>
 <pre id="lt-status" role="status" aria-live="polite"></pre>
 </section>
 </main>
-<script src="library.js"></script><script src="options.js"></script><script src="live-test.js"></script></body></html>
+<script src="library.js"></script><script src="webp-info.js"></script><script src="sticker-prep.js"></script><script src="options.js"></script><script src="live-test.js"></script></body></html>

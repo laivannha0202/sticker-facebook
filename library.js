@@ -11,7 +11,10 @@
   const uid=()=>(root.crypto?.randomUUID?root.crypto.randomUUID():'id'+Date.now().toString(36)+Math.random().toString(36).slice(2,10));
   function area(){return store||(store=root.chrome.storage.local);}
   function use(fakeArea){store=fakeArea;cache=null;}
-  function serial(job){const run=queue.then(job,job);queue=run.catch(()=>{});return run;}
+  // Hàng đợi tuần tự trong từng ngữ cảnh + khóa Web Locks giữa các trang extension; mỗi lần ghi đọc lại index mới nhất từ kho.
+  const locked=job=>root.navigator?.locks?.request?root.navigator.locks.request('sticker-library',job):job();
+  function serial(job){const run=queue.then(()=>locked(job),()=>locked(job));queue=run.catch(()=>{});return run;}
+  async function fresh(){cache=null;return structuredClone(await load());}
   const emit=()=>{for(const cb of listeners){try{cb(cache);}catch{}}};
   const dataBytes=url=>Math.floor((url.length-url.indexOf(',')-1)*3/4);
   function validDataUrl(url){return typeof url==='string'&&/^data:image\/(png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url);}
@@ -54,7 +57,7 @@
   const totalBytes=index=>index.stickers.reduce((n,s)=>n+s.bytes,0);
   function add(item){
     return serial(async()=>{
-      const index=structuredClone(await load());
+      const index=await fresh();
       if(!validDataUrl(item.dataUrl))throw Error('Ảnh sticker không hợp lệ (cần PNG/WebP/GIF).');
       const bytes=dataBytes(item.dataUrl);
       if(bytes>MAX_ITEM_BYTES)throw Error('Sticker quá lớn (tối đa 2 MB).');
@@ -68,14 +71,14 @@
   }
   function remove(id){
     return serial(async()=>{
-      const index=structuredClone(await load());
+      const index=await fresh();
       index.stickers=index.stickers.filter(s=>s.id!==id);
       await save(index);await area().remove(DATA+id);
     });
   }
   function update(id,patch){
     return serial(async()=>{
-      const index=structuredClone(await load());
+      const index=await fresh();
       const s=index.stickers.find(x=>x.id===id);if(!s)throw Error('Không tìm thấy sticker.');
       if(typeof patch.name==='string')s.name=patch.name.trim().slice(0,80)||s.name;
       if(typeof patch.packId==='string'&&index.packs.some(p=>p.id===patch.packId))s.packId=patch.packId;
@@ -85,14 +88,14 @@
     });
   }
   const markUsed=id=>serial(async()=>{
-    const index=structuredClone(await load());
+    const index=await fresh();
     const s=index.stickers.find(x=>x.id===id);if(!s)return;
     s.lastUsed=Date.now();await save(index);
   });
   const toggleFavorite=async id=>{const s=(await load()).stickers.find(x=>x.id===id);if(!s)throw Error('Không tìm thấy sticker.');return update(id,{favorite:!s.favorite});};
   function addPack(name,icon=''){
     return serial(async()=>{
-      const index=structuredClone(await load());
+      const index=await fresh();
       const pack={id:uid(),name:String(name||'').trim().slice(0,60),icon:String(icon).slice(0,300000)};
       if(!pack.name)throw Error('Tên bộ sticker không được để trống.');
       index.packs.push(pack);await save(index);return pack;
@@ -100,7 +103,7 @@
   }
   function updatePack(id,patch){
     return serial(async()=>{
-      const index=structuredClone(await load());
+      const index=await fresh();
       const pack=index.packs.find(p=>p.id===id);if(!pack)throw Error('Không tìm thấy bộ sticker.');
       if(typeof patch.name==='string'&&patch.name.trim())pack.name=patch.name.trim().slice(0,60);
       if(typeof patch.icon==='string')pack.icon=patch.icon.slice(0,300000);
@@ -111,7 +114,7 @@
   function removePack(id){
     return serial(async()=>{
       if(id===DEFAULT_PACK.id)throw Error('Không thể xóa bộ mặc định.');
-      const index=structuredClone(await load());
+      const index=await fresh();
       index.packs=index.packs.filter(p=>p.id!==id);
       for(const s of index.stickers)if(s.packId===id)s.packId=DEFAULT_PACK.id;
       await save(index);
@@ -129,6 +132,13 @@
   async function importAll(pack,{replace=false}={}){
     if(!pack||![1,2].includes(pack.version)||!Array.isArray(pack.stickers)||pack.stickers.length>2000)throw Error('Sai định dạng sao lưu.');
     const packMap=new Map();
+    // Kiểm tra toàn bộ trước khi xóa bất cứ thứ gì: import lỗi không được làm mất thư viện hiện có.
+    let incoming=0;
+    for(const s of pack.stickers){
+      if(!s||!validDataUrl(s.data))throw Error('Sticker trong bản sao lưu không hợp lệ.');
+      const n=dataBytes(s.data);if(n>MAX_ITEM_BYTES)throw Error('Sticker trong bản sao lưu quá lớn (tối đa 2 MB).');incoming+=n;
+    }
+    if(incoming>MAX_TOTAL_BYTES)throw Error('Bản sao lưu vượt giới hạn 200 MB.');
     if(replace){
       const old=await load();await serial(async()=>{await area().remove(old.stickers.map(s=>DATA+s.id));await save(normalizeIndex({packs:[],stickers:[]}));});
     }
@@ -152,7 +162,7 @@
   // Chỉ nghe thay đổi từ ngữ cảnh khác (tab/Studio khác); thay đổi cục bộ đã emit trực tiếp.
   function watch(){
     root.chrome?.storage?.onChanged?.addListener((changes,areaName)=>{
-      if(areaName==='local'&&changes[INDEX]){cache=normalizeIndex(changes[INDEX].newValue);emit();}
+      if(areaName==='local'&&changes[INDEX]){cache=changes[INDEX].newValue?normalizeIndex(changes[INDEX].newValue):null;load().then(emit,()=>{});}
     });
   }
   const api={load,add,remove,update,markUsed,toggleFavorite,addPack,updatePack,removePack,getData,exportAll,importAll,onChange,watch,use,DEFAULT_PACK,normalizeIndex,validDataUrl};

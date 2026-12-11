@@ -4,10 +4,13 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "postinstall": "node ../scripts/native/ensure-native.mjs --soft",
     "test": "node --test"
   },
   "dependencies": {
+    "koffi": "2.16.3",
     "meta-messenger.js": "1.1.3",
-    "sharp": "0.34.5"
+    "sharp": "0.34.5",
+    "yumi-json-bigint": "1.0.0"
   }
 }

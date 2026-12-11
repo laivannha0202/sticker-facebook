@@ -9,6 +9,7 @@ export const STAGES={
   login:'Đăng nhập Meta (HTTP)',
   socket:'Kết nối socket Meta',
   e2ee:'Kết nối E2EE',
+  send:'Gửi sticker (native E2EE)',
   runtime:'Đang chạy',
   timeout:'Hết thời gian chờ'
 };
@@ -43,9 +44,14 @@ export function classify(stage,message=''){
   if(has(/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid session|session.*(expired|invalid)|not logged in|login required|c_user|\bxs\b|cookie/))return {code:'META_SESSION_REJECTED',hint:'Meta không chấp nhận phiên đăng nhập. Đăng nhập lại facebook.com trong Edge rồi thử lại.'};
   if(has(/timeout|timed out|deadline exceeded/))return {code:stage==='e2ee'?'E2EE_TIMEOUT':'META_TIMEOUT',hint:'Quá thời gian chờ phản hồi. Kiểm tra mạng/tường lửa/VPN rồi thử lại.'};
   if(has(/dial|no such host|connection refused|connection reset|eof|tls|certificate|network|econn|proxy|unreachable/))return {code:'NETWORK_ERROR',hint:'Lỗi mạng tới Meta. Kiểm tra kết nối, proxy, VPN, phần mềm diệt virus.'};
+  if(stage==='send'){
+    if(has(/upload|media|attachment|cdn/))return {code:'SEND_UPLOAD_FAILED',hint:'Tải ảnh sticker lên Meta thất bại. Chưa có tin nhắn nào được gửi; kiểm tra mạng rồi kiểm tra chat trước khi thử lại.'};
+    if(has(/jid|participant|not (a )?(member|found)|unsupported|not supported|invalid chat|recipient|forbidden|blocked/))return {code:'SEND_REJECTED',hint:'Meta/thư viện từ chối gửi tới người nhận này (route không hợp lệ hoặc không được hỗ trợ).'};
+  }
   if(stage==='e2ee'||has(/e2ee|signal|prekey|device|noise|websocket.*(whatsapp|e2ee)|chatd|icdc|identity key/))return {code:'E2EE_CONNECT_FAILED',hint:'Kết nối E2EE thất bại. Nếu đã khôi phục thiết bị cũ, thử "Đặt lại thiết bị E2EE" (xóa bridge/private/device.db; Messenger sẽ coi đây là thiết bị mới).'};
   if(stage==='login')return {code:'META_LOGIN_FAILED',hint:'Đăng nhập Meta qua thư viện native thất bại.'};
   if(stage==='client-init')return {code:'NATIVE_CLIENT_INIT_FAILED',hint:'Không tạo được client native.'};
+  if(stage==='send')return {code:'SEND_NATIVE_ERROR',hint:'Thư viện native báo lỗi khi gửi sticker. Kiểm tra chat trước khi thử lại.'};
   if(stage==='socket')return {code:'META_SOCKET_ERROR',hint:'Socket Meta báo lỗi trước khi sẵn sàng.'};
   return {code:'UNKNOWN',hint:'Lỗi chưa phân loại. Xem log đã lọc.'};
 }

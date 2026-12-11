@@ -16,7 +16,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot assemble extension files.' }
     Copy-Item -Path (Join-Path $root 'dist/extension/*') -Destination (Join-Path $target 'extension') -Recurse -Force
     # Deliberately no bridge-config.js or private/ data: generated on first run.
-    foreach ($name in @('server.mjs','routing.mjs','u2net.mjs','webp.mjs','sending.mjs','package.json','package-lock.json')) { Copy-Item -LiteralPath (Join-Path $root "bridge/$name") -Destination (Join-Path $target 'bridge') }
+    # Mọi module .mjs của cầu nối (trừ test/check) để không sót tệp mới như diagnostics.mjs, native-send.mjs.
+    node scripts/native/ensure-native.mjs
+    if ($LASTEXITCODE -ne 0) { throw 'messagix.dll khong phai ban da va; khong dong goi Portable voi DLL sai.' }
+    $bridgeFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'bridge') -Filter '*.mjs' | Where-Object { $_.Name -notmatch '\.test\.mjs$|^check-' } | ForEach-Object Name) + @('native-lock.json','package.json','package-lock.json')
+    foreach ($name in $bridgeFiles) { Copy-Item -LiteralPath (Join-Path $root "bridge/$name") -Destination (Join-Path $target 'bridge') }
     Copy-Item -LiteralPath (Join-Path $root 'bridge/node_modules') -Destination (Join-Path $target 'bridge') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $root 'bridge/models/u2netp.onnx') -Destination (Join-Path $target 'bridge/models')
     Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $target 'runtime/node.exe')

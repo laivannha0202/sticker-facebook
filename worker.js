@@ -1,23 +1,44 @@
 importScripts('bridge-config.js');
 const BRIDGE_URL='http://127.0.0.1:17839';
 const coded=(code,message)=>Object.assign(Error(message),{code});
+const SEND_PATHS=new Set(['/sticker','/live-test/send']);
 const bridge=async(path,method='GET',body)=>{
   let response;
   try{
-    response=await fetch(BRIDGE_URL+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'||path==='/encode'?120000:path==='/sticker'||path==='/live-test/send'?60000:10000)});
+    response=await fetch(BRIDGE_URL+path,{method,headers:{Authorization:'Bearer '+STICKER_BRIDGE_KEY,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/remove-background'||path==='/encode'?120000:SEND_PATHS.has(path)?20000:10000)});
   }catch(error){
-    if(error?.name==='TimeoutError')throw coded('BRIDGE_TIMEOUT','Cầu nối không trả lời trong thời gian chờ (có thể đang bận đăng nhập Meta). Thử lại sau vài giây.');
+    // Cầu nối trả lời yêu cầu gửi trong vài giây rồi báo trạng thái job, nên hết hạn ở đây KHÔNG có nghĩa là gửi thất bại.
+    if(error?.name==='TimeoutError')throw SEND_PATHS.has(path)?coded('SEND_RESPONSE_TIMEOUT','Không nhận được phản hồi HTTP từ cầu nối khi gửi. Lần gửi có thể vẫn đang chạy: kiểm tra trạng thái hoặc cuộc trò chuyện, đừng gửi lại.'):coded('BRIDGE_TIMEOUT','Cổng cầu nối đang mở nhưng không phản hồi trong thời gian chờ. Thử lại sau vài giây.');
     throw coded('BRIDGE_UNREACHABLE','Không kết nối được cầu nối 127.0.0.1:17839. Chạy start.bat và giữ cửa sổ đó mở.');
   }
   let data;try{data=await response.json();}catch{throw coded('BRIDGE_BAD_RESPONSE','Cầu nối trả về dữ liệu không hợp lệ (HTTP '+response.status+').');}
   if(response.status===401)throw coded('BRIDGE_NOT_PAIRED','Extension và cầu nối không cùng khóa ghép cặp. Chạy lại install.bat/setup rồi nạp lại extension.');
-  if(!response.ok)throw coded(data.failure?.code||'BRIDGE_ERROR',data.error||'Bridge error');
+  if(!response.ok)throw coded(data.failure?.code||data.code||'BRIDGE_ERROR',data.error||'Bridge error');
   return data;
 };
 const CHAT_HOSTS=['www.messenger.com','messenger.com','www.facebook.com','facebook.com'];
 // /t/<id>, /e2ee/t/<id>, /messages/t/<id>, /messages/e2ee/t/<id>
 const threadFromPath=pathname=>pathname.match(/^\/(?:messages\/)?(?:e2ee\/)?t\/(\d+)/)?.[1];
-const EXTENSION_PAGE_PATHS=new Set(['/status','/account','/routes','/encode','/remove-background','/live-test/prepare','/live-test/send','/live-test/verify','/live-test/log','/diagnostics']);
+const EXTENSION_PAGE_PATHS=new Set(['/send-resolve','/status','/account','/routes','/encode','/remove-background','/live-test/prepare','/live-test/send','/live-test/verify','/live-test/log','/diagnostics']);
+const ACTIVE_STAGES=new Set(['preparing','pending','sending']);
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const shortId=id=>String(id||'').slice(0,8);
+// Chuyển trạng thái job thành kết quả/lỗi có mã. 'submitted' chỉ nghĩa là native đã gửi lệnh, chưa phải đã giao.
+function outcome(job){
+  if(job.stage==='submitted'||job.stage==='verified')return job;
+  if(job.stage==='failed')throw Object.assign(coded(job.code||'SEND_FAILED',(job.message||'Gửi thất bại.')+(job.hint?' '+job.hint:'')),{requestId:job.requestId});
+  if(job.stage==='unknown')throw Object.assign(coded('SEND_UNKNOWN',(job.message||'Kết quả gửi chưa xác định.')+' (mã '+shortId(job.requestId)+')'),{requestId:job.requestId});
+  throw Object.assign(coded('SEND_PENDING','Sticker vẫn đang được gửi, chưa có xác nhận (mã '+shortId(job.requestId)+'). Kiểm tra cuộc trò chuyện, đừng gửi lại.'),{requestId:job.requestId});
+}
+async function awaitSend(job,{budgetMs=40000}={}){
+  const end=Date.now()+budgetMs;
+  while(ACTIVE_STAGES.has(job.stage)&&Date.now()<end){
+    await sleep(1500);
+    try{job=await bridge('/send-status?id='+encodeURIComponent(job.requestId));}
+    catch(error){throw coded('SEND_UNKNOWN','Mất liên lạc với cầu nối khi chờ kết quả gửi (mã '+shortId(job.requestId)+'). Chưa xác định: kiểm tra cuộc trò chuyện, đừng gửi lại.');}
+  }
+  return outcome(job);
+}
 const isOwnPage=(sender,...pages)=>pages.some(page=>sender.url===chrome.runtime.getURL(page));
 let connecting=null,lastAttempt=0,lastState=null,userDisconnected=false;
 async function ensureConnected(force=false){
@@ -72,7 +93,7 @@ async function diagnose(){
   }
   try{
     const status=await bridge('/status');
-    report.bridge={reachable:true,paired:true,phase:status.phase,ready:status.ready,stage:status.stage,failure:status.failure,error:status.error};
+    report.bridge={reachable:true,paired:true,phase:status.phase,ready:status.ready,stage:status.stage,failure:status.failure,error:status.error,sendJob:status.sendJob||null};
     try{const d=await bridge('/diagnostics');report.bridge.environment=d.environment;report.bridge.log=d.log;}catch(error){report.bridge.diagnosticsError=error.message;}
   }catch(error){report.bridge={reachable:error.code!=='BRIDGE_UNREACHABLE',paired:error.code!=='BRIDGE_NOT_PAIRED',code:error.code||'UNKNOWN',error:error.message};}
   return report;
@@ -94,6 +115,14 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
       return bridge('/disconnect','POST',{});
     }
     if(msg.type==='bridge-status')return bridge('/status');
+    if(msg.type==='bridge-send-status'){
+      if(typeof msg.requestId!=='string')throw Error('Thiếu mã lần gửi.');
+      return bridge('/send-status?id='+encodeURIComponent(msg.requestId));
+    }
+    if(msg.type==='bridge-encode'){
+      if(!Array.isArray(msg.frames)||!Array.isArray(msg.delays))throw Error('Dữ liệu mã hóa không hợp lệ.');
+      return bridge('/encode','POST',{frames:msg.frames,delays:msg.delays,maxBytes:1000000});
+    }
     if(msg.type==='remove-background')return bridge('/remove-background','POST',{image:msg.image,method:msg.method,rect:msg.rect,strokes:msg.strokes});
     if(msg.type==='bridge-routes')return bridge('/routes');
     if(msg.type==='bridge-search'){
@@ -132,8 +161,16 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
         if(!['facebook.com','www.facebook.com'].includes(url.hostname)||msg.surface!=='facebook-popup'||!/^\d{5,20}$/.test(msg.recipientId||''))throw Error('Chưa xác định được khung chat. Chưa gửi sticker.');
         threadId=msg.recipientId;
       }
-      try{return await bridge('/sticker','POST',{threadId,recipientId:msg.recipientId,webp:msg.webp,requestId:msg.requestId});}
-      catch(error){
+      try{
+        const job=await bridge('/sticker','POST',{threadId,recipientId:msg.recipientId,webp:msg.webp,requestId:msg.requestId});
+        return await awaitSend(job);
+      }catch(error){
+        if(error.code==='SEND_RESPONSE_TIMEOUT'&&msg.requestId){
+          // Có thể bridge đã nhận lệnh: tra cứu theo requestId thay vì tạo lần gửi mới.
+          let job=null;try{job=await bridge('/send-status?id='+encodeURIComponent(msg.requestId));}catch{}
+          if(job)return awaitSend(job);
+          throw coded('SEND_UNKNOWN','Không rõ cầu nối đã nhận lệnh gửi hay chưa (mã '+shortId(msg.requestId)+'). Kiểm tra cuộc trò chuyện, đừng gửi lại.');
+        }
         if(error.message==='E2EE is not ready. Connect first.'){
           const connection=await ensureConnected(true);
           throw Error(connection.error||'E2EE chưa sẵn sàng. Đang thử kết nối; chưa gửi lại sticker tự động.');

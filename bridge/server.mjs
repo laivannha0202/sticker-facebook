@@ -7,7 +7,9 @@ import {Client} from 'meta-messenger.js';
 import {resolveRoute,messengerUserJid} from './routing.mjs';
 import {removeWithU2net,removeWithGrabcut,stopU2net} from './u2net.mjs';
 import {inspectWebP,encodeWebP,MAX_STICKER_BYTES} from './webp.mjs';
-import {SendGuard,ConfirmStore} from './sending.mjs';
+import {SendJobs,ConfirmStore,fingerprintOf} from './sending.mjs';
+import {createHash} from 'node:crypto';
+import {createNativeCaller,sendStickerAsync} from './native-send.mjs';
 import {describeFailure,DiagnosticLog,environmentReport,STAGES} from './diagnostics.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
@@ -15,7 +17,7 @@ mkdirSync(join(root,'private'),{recursive:true});
 const keyPath=join(root,'private','pairing-key');
 if(!existsSync(keyPath))writeFileSync(keyPath,randomBytes(32).toString('hex'));
 const key=readFileSync(keyPath,'utf8').trim();
-let client=null, ready=false, phase='disconnected', sending=false;
+let client=null, ready=false, phase='disconnected';
 let lastError=null, connectionTimer=null;
 let diagnostic=null;
 let connectionStartedAt=null,connectionStep=null,timings=null;
@@ -24,7 +26,35 @@ let failure=null,connectionStage=null,failedAtMs=null;
 const dlog=new DiagnosticLog();
 const libDir=join(root,'node_modules','meta-messenger.js');
 const devicePath=join(root,'private','device.db');
-const guard=new SendGuard(),confirmations=new ConfirmStore();
+const confirmations=new ConfirmStore();
+// Nhật ký gửi chỉ chứa requestId, giai đoạn và thời gian: không có cookie, token, khóa hay nội dung tin nhắn.
+const jobs=new SendJobs({
+  file:join(root,'private','send-jobs.json'),
+  nativeTimeoutMs:Number(process.env.STICKER_NATIVE_TIMEOUT_MS)||90_000,
+  log:(job,stage)=>dlog.add('info','send',job.requestId.slice(0,8)+' '+stage+' +'+(job.updatedAt-job.createdAt)+'ms'+(job.code?' '+job.code:'')),
+  classify:error=>{const f=describeFailure('send',error);return {code:f.code,message:f.message,hint:f.hint};}
+});
+const nativeFile=join(libDir,'build',process.platform==='win32'?'messagix.dll':process.platform==='darwin'?'messagix.dylib':'messagix.so');
+// DLL native phải đúng bản đã vá (native-lock.json); npm có thể đã ghi đè bằng DLL gốc lỗi thời.
+let nativeChecked=null;
+function nativeMismatch(){
+  if(nativeChecked!==null)return nativeChecked||null;
+  nativeChecked=false;
+  try{
+    const lock=JSON.parse(readFileSync(join(root,'native-lock.json'),'utf8'));
+    if(process.platform==='win32'&&existsSync(nativeFile)){
+      const sha=createHash('sha256').update(readFileSync(nativeFile)).digest('hex');
+      if(sha!==lock.patched.sha256)nativeChecked='messagix.dll không phải bản đã vá (sha256 '+sha.slice(0,16)+', cần '+lock.patched.sha256.slice(0,16)+'). Chạy: node scripts/native/ensure-native.mjs';
+    }
+  }catch{}
+  return nativeChecked||null;
+}
+let nativeCall=null;
+// Gửi ngoài luồng chính để một lời gọi native bị treo không làm cầu nối ngừng phản hồi HTTP.
+export const sendNative=(session,chatJid,data)=>{
+  nativeCall??=createNativeCaller(nativeFile);
+  return sendStickerAsync(nativeCall,session.handle,chatJid,data);
+};
 const logPath=join(root,'private','live-test-log.json');
 const GROUP_JID=/^\d{5,25}@g\.us$/;
 function appendLog(entry){let log=[];try{log=JSON.parse(readFileSync(logPath,'utf8'));}catch{}log.push(entry);writeFileSync(logPath,JSON.stringify(log.slice(-200),null,1));}
@@ -38,7 +68,7 @@ function saveRoutes(){
   writeFileSync(routesPath,JSON.stringify({version:1,accountId,routes:[...threads].map(([recipientId,chatJid])=>({recipientId,chatJid,name:routeNames.get(recipientId)||''}))}));
 }
 function restoreRoutes(owner){
-  threads.clear();routeNames.clear();candidates.clear();accountId=owner;
+  confirmations.clear();threads.clear();routeNames.clear();candidates.clear();accountId=owner;
   try{
     const saved=JSON.parse(readFileSync(routesPath,'utf8'));
     if(saved.version!==1||saved.accountId!==owner||!Array.isArray(saved.routes))return;
@@ -52,7 +82,7 @@ function restoreRoutes(owner){
 }
 async function releaseSession(session,nextPhase,error=null,why=null){
   if(client!==session)return;
-  clearTimeout(connectionTimer);ready=false;phase=nextPhase;lastError=error;client=null;threads.clear();
+  clearTimeout(connectionTimer);ready=false;phase=nextPhase;lastError=error;client=null;threads.clear();confirmations.clear();
   if(why){failure=why;failedAtMs=Date.now()-(connectionStartedAt||Date.now());}
   try{await session.disconnect();}catch{}
 }
@@ -66,19 +96,17 @@ async function body(req,limit=2_000_000){
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 function authorized(req){const value=Buffer.from(req.headers.authorization||'');const expected=Buffer.from('Bearer '+key);return value.length===expected.length&&timingSafeEqual(value,expected);}
+const SETTLE_WAIT_MS=Number(process.env.STICKER_SETTLE_WAIT_MS)||6000;
+// Bắt đầu một lần gửi; trả trạng thái job (có thể còn 'sending'). Client hỏi tiếp bằng /send-status, KHÔNG gửi lại.
 async function deliver(route,data,requestId){
-  const fingerprint=SendGuard.fingerprint(route.chatJid,data);
-  const blocked=guard.begin(requestId,fingerprint);
-  if(blocked){if(lastSend)lastSend.stage='blocked-duplicate';return {status:409,error:blocked};}
-  sending=true;if(lastSend)lastSend.stage='sending';
-  try{
-    const result=await client.sendE2EESticker(route.chatJid,data,'image/webp');
+  const session=client;
+  const started=jobs.start({requestId,fingerprint:fingerprintOf(route.chatJid,data),recipientId:route.recipientId,send:async()=>{
+    const result=await sendNative(session,route.chatJid,data);
     threads.set(route.recipientId,route.chatJid);if(candidates.has(route.recipientId))routeNames.set(route.recipientId,candidates.get(route.recipientId));
-    saveRoutes();lastSend={...lastSend,stage:'submitted',messageId:result.messageId};return {messageId:result.messageId};
-  }catch{
-    // Không xóa dấu vết chống trùng: lỗi mạng có thể xảy ra sau khi Meta đã nhận tin.
-    if(lastSend)lastSend.stage='failed';return {status:502,error:'Thư viện E2EE báo gửi thất bại. Chưa xác nhận người nhận đã nhận sticker.'};
-  }finally{sending=false;guard.release();}
+    saveRoutes();return result;
+  }});
+  if(started.rejected){const {status,code,error,job}=started.rejected;return {status,code,error,job};}
+  return {status:200,job:await jobs.settle(started.job.requestId,SETTLE_WAIT_MS)};
 }
 export const server=http.createServer(async(req,res)=>{
   const reply=(code,data)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
@@ -90,13 +118,22 @@ export const server=http.createServer(async(req,res)=>{
       try{const result=await (method==='grabcut'?removeWithGrabcut(image,rect,strokes):removeWithU2net(image));return reply(200,{image:'data:image/png;base64,'+result.png,elapsedMs:result.elapsedMs});}
       catch(error){return reply(422,{error:error.message});}
     }
-    if(req.method==='GET'&&req.url==='/status')return reply(200,{phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,threads:[...threads.keys()]});
+    if(req.method==='GET'&&req.url==='/status')return reply(200,{phase,ready,error:lastError,failure,stage:connectionStage,step:connectionStep,elapsedMs:connectionStartedAt?(ready?timings?.totalMs:failedAtMs??Date.now()-connectionStartedAt):null,timings,diagnostic,lastSend,sendJob:jobs.latest(),threads:[...threads.keys()]});
     if(req.method==='GET'&&req.url==='/diagnostics')return reply(200,{phase,ready,stage:connectionStage,stageLabel:STAGES[connectionStage]||null,failure,environment:environmentReport({libDir,devicePath}),log:dlog.list()});
     if(req.method==='POST'&&req.url==='/disconnect'){
       const session=client;
       if(session){dlog.add('info','disconnect','Người dùng yêu cầu ngắt kết nối');await releaseSession(session,'disconnected');}
       failure=null;connectionStage=null;connectionStep=null;
       return reply(200,{phase,ready});
+    }
+    if(req.method==='GET'&&req.url.startsWith('/send-status?')){
+      const job=jobs.get(new URL(req.url,'http://127.0.0.1').searchParams.get('id')||'');
+      return job?reply(200,job):reply(404,{error:'Không thấy lần gửi này (bridge có thể đã khởi động lại).',code:'SEND_JOB_NOT_FOUND'});
+    }
+    if(req.method==='POST'&&req.url==='/send-resolve'){
+      const {requestId,outcome}=await body(req);
+      const result=jobs.resolve(String(requestId||''),outcome);
+      return result.error?reply(result.status,{error:result.error}):reply(200,result.job);
     }
     if(req.method==='GET'&&req.url==='/routes'){
       const routes=await Promise.all([...threads.keys()].map(async recipientId=>{
@@ -146,6 +183,8 @@ export const server=http.createServer(async(req,res)=>{
       const {cookies,platform='facebook'}=await body(req);
       if(!['facebook','messenger'].includes(platform))return reply(400,{error:'Invalid platform'});
       if(!cookies?.c_user||!cookies?.xs)return reply(400,{error:'Missing Facebook session. Log in to Facebook in this Edge profile.'});
+      const mismatch=nativeMismatch();
+      if(mismatch){failure={code:'NATIVE_VERSION_MISMATCH',stage:'preflight',stageLabel:STAGES.preflight,message:mismatch,hint:mismatch,at:new Date().toISOString()};phase='connection-error';lastError=mismatch+' [NATIVE_VERSION_MISMATCH]';return reply(500,{error:lastError,failure});}
       restoreRoutes(String(cookies.c_user));
       const secrets=Object.values(cookies).filter(v=>typeof v==='string');
       phase='connecting';lastError=null;failure=null;failedAtMs=null;connectionStartedAt=Date.now();connectionStep='logging-in';connectionStage='client-init';timings={restoringDevice:existsSync(devicePath)};
@@ -200,23 +239,24 @@ export const server=http.createServer(async(req,res)=>{
       let route=resolveRoute(threads,typeof threadId==='string'?threadId:'',recipientId);
       if(!route&&candidates.has(recipientId))route={recipientId,chatJid:messengerUserJid(recipientId)};
       if(!route)return reply(409,{error:'Chưa xác định được người nhận. Chọn người nhận trước.'});
-      const fingerprint=SendGuard.fingerprint(route.chatJid,data);
+      const fingerprint=fingerprintOf(route.chatJid,data);
       const recipientName=routeNames.get(route.recipientId)||candidates.get(route.recipientId)||await nameOf(route.recipientId);
       const accountName=await nameOf(accountId);
       const preview={account:{id:accountId,name:accountName},recipient:{id:route.recipientId,name:recipientName,isSelf:route.recipientId===accountId,group:GROUP_JID.test(route.chatJid)},sticker:{bytes:info.bytes,animated:info.animated,alpha:info.alpha,width:info.width,height:info.height,frames:info.frames,sha256:fingerprint.slice(0,16)}};
-      const {token,expiresAt}=confirmations.create({route,data,preview});
+      const {token,expiresAt}=confirmations.create({route,data,preview,accountId});
       return reply(200,{token,expiresAt,...preview});
     }
     if(req.method==='POST'&&req.url==='/live-test/send'){
       if(!ready)return reply(409,{error:'E2EE chưa sẵn sàng.'});
       const {token,requestId}=await body(req);
       const planned=typeof token==='string'?confirmations.take(token):null;
-      if(!planned)return reply(409,{error:'Mã xác nhận hết hạn hoặc đã dùng. Chuẩn bị lại và xác nhận lại.'});
+      if(!planned)return reply(409,{error:'Mã xác nhận hết hạn hoặc đã dùng. Chuẩn bị lại và xác nhận lại.',code:'CONFIRM_INVALID'});
+      if(planned.accountId!==accountId)return reply(409,{error:'Tài khoản Facebook đã thay đổi sau khi xác nhận. Chuẩn bị lại và xác nhận lại.',code:'CONFIRM_ACCOUNT_CHANGED'});
       const result=await deliver(planned.route,planned.data,requestId||'live-'+token.slice(0,16));
-      if(result.error)return reply(result.status,{error:result.error});
+      if(result.error)return reply(result.status,{error:result.error,code:result.code,job:result.job});
       const testId=randomBytes(8).toString('hex');
-      appendLog({testId,at:new Date().toISOString(),account:planned.preview.account.id,recipient:planned.preview.recipient.id,self:planned.preview.recipient.isSelf,sticker:planned.preview.sticker,messageId:result.messageId,verified:null});
-      return reply(200,{testId,messageId:result.messageId,...planned.preview});
+      appendLog({testId,requestId:result.job.requestId,at:new Date().toISOString(),account:planned.preview.account.id,recipient:planned.preview.recipient.id,self:planned.preview.recipient.isSelf,sticker:planned.preview.sticker,stage:result.job.stage,messageId:result.job.messageId||null,verified:null});
+      return reply(200,{testId,...result.job,...planned.preview});
     }
     // Bước 3: người dùng tự quan sát kết quả trên Messenger và ghi lại; không có kết quả tự suy diễn.
     if(req.method==='POST'&&req.url==='/live-test/verify'){
@@ -244,11 +284,11 @@ export const server=http.createServer(async(req,res)=>{
       const data=Buffer.from(webp,'base64');
       if(data.length>MAX_STICKER_BYTES||!inspectWebP(data))return reply(400,{error:'Invalid WebP'});
       const result=await deliver(route,data,requestId);
-      if(result.error)return reply(result.status,{error:result.error});
-      return reply(200,{messageId:result.messageId});
+      if(result.error)return reply(result.status,{error:result.error,code:result.code,job:result.job});
+      return reply(200,result.job);
     }
     reply(404,{error:'Not found'});
-  }catch{reply(500,{error:'Bridge operation failed. No automatic retry was made.'});}
+  }catch{reply(500,{error:'Bridge operation failed. No automatic retry was made.',code:'BRIDGE_INTERNAL'});}
 });
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   server.listen(17839,'127.0.0.1',()=>console.log('Sticker bridge listening on 127.0.0.1:17839. Open extension settings to connect.'));

@@ -1,0 +1,11 @@
+{
+  "library": "meta-messenger.js",
+  "libraryVersion": "1.1.3",
+  "platform": "win32-x64",
+  "patched": {
+    "sha256": "c6334292ee1af6e0520d63113dc273c27a960ac1faa17d5a41ba83ed49ad72db",
+    "source": "mautrix/meta c3dd3dd48290eb102b626d9823ae296f1b50c0c3 + scripts/native/meta-icdc-backport.patch (PR #718)",
+    "build": "scripts/native/build-native.ps1"
+  },
+  "originalSha256": "f8597ba86c90c39cec19b660e75eba59f2022678eb20866b740cfa321036885e"
+}

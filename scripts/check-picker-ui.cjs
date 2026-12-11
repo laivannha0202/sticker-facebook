@@ -5,7 +5,7 @@ const sharp=require('../bridge/node_modules/sharp');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const root=path.resolve(__dirname,'..'),OUT=process.env.OUT||fs.mkdtempSync(path.join(os.tmpdir(),'picker-'));
-const files=['chat-recipient.js','library.js','picker-logic.js','picker-ui.js','content.js'];
+const files=['chat-recipient.js','library.js','picker-logic.js','picker-ui.js','webp-info.js','sticker-prep.js','content.js'];
 async function seed(){
   const colors=['#ff5a5f','#ffb400','#00a699','#7b0051','#0866ff','#e41e3f','#42b72a','#a033ff','#ff7a00','#14b8a6','#6366f1','#f43f5e','#84cc16','#06b6d4'];
   const mk=async(c,shape)=>{const svg=shape==='sq'?`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect x="40" y="40" width="176" height="176" rx="40" fill="${c}"/></svg>`:`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><circle cx="128" cy="128" r="96" fill="${c}"/><circle cx="96" cy="108" r="12"/><circle cx="160" cy="108" r="12"/></svg>`;return 'data:image/png;base64,'+(await sharp(Buffer.from(svg)).png().toBuffer()).toString('base64');};
@@ -17,7 +17,7 @@ async function seed(){
   for(let i=0;i<2;i++){const id='a'+i;data['lib:data:'+id]='data:image/webp;base64,'+anim.toString('base64');stickers.push({id,name:'Động '+(i+1),packId:'p3',mime:'image/webp',animated:true,w:128,h:128,bytes:anim.length,favorite:false,lastUsed:0,createdAt:100+i,tags:[]});}
   return {'lib:index':{version:2,packs,stickers},...data};
 }
-const SHIM=`(()=>{const store=window.__SEED;const listeners=[];window.__sent=[];window.__msgs=[];
+const SHIM=`(()=>{const store=window.__SEED;const listeners=[];window.__sent=[];window.__msgs=[];try{document.cookie='c_user=100000000000099; path=/';}catch{}
 const pick=(o,k)=>{if(k==null)return {...o};const out={};for(const x of [].concat(typeof k==='object'&&!Array.isArray(k)?Object.keys(k):k))if(x in o)out[x]=structuredClone(o[x]);else if(k&&typeof k==='object'&&!Array.isArray(k))out[x]=k[x];return out;};
 window.chrome={storage:{local:{async get(k){return pick(store,k);},async set(o){const ch={};for(const [k,v] of Object.entries(o)){ch[k]={oldValue:store[k],newValue:v};store[k]=structuredClone(v);}for(const l of listeners)l(ch,'local');},async remove(k){for(const x of [].concat(k))delete store[x];}},onChanged:{addListener(f){listeners.push(f);}}},
 runtime:{id:'t',async sendMessage(m){window.__msgs.push(m.type);
@@ -103,6 +103,18 @@ const popupHtml=dark=>`<!doctype html><meta charset="utf-8"><html${dark?' class=
     await p2.locator('.tab[aria-label="Của tôi"]').click();await page.waitForTimeout(400);await p2.locator('.tile .pick').first().click();await page.waitForTimeout(900);
     sent=await page.evaluate(()=>window.__sent);assert.equal(sent.length,1);assert.equal(sent[0].threadId,null);assert.equal(sent[0].surface,'facebook-popup');assert.equal(sent[0].recipientId,'100000000000012');
     ok('floating chat window #2 sends to ITS OWN recipient 100000000000012 (window #1 is 100000000000011)');
+    await page.context().close();
+    // comment/post boxes never get a launcher; a floating chat keeps its own context even when the page URL is a thread
+    const feedHtml=popupHtml(false).replace('<div id="dock"','<div role="article" style="height:80px"><div role="textbox" contenteditable="true" style="min-height:20px;border:1px solid #888"></div></div><div id="dock"');
+    page=await open('https://www.facebook.com/',feedHtml);
+    assert.equal(await launchers(page).count(),2);ok('comment box inside role=article gets NO launcher (only the 2 chat windows)');
+    await page.context().close();
+    page=await open('https://www.facebook.com/messages/t/555',popupHtml(false));
+    assert.equal(await launchers(page).count(),2);
+    await launchers(page).nth(0).locator('button').click();const p3=panel(page).locator('.panel');await p3.waitFor();
+    await p3.locator('.tab[aria-label="Của tôi"]').click();await page.waitForTimeout(400);await p3.locator('.tile .pick').first().click();await page.waitForTimeout(900);
+    sent=await page.evaluate(()=>window.__sent);assert.equal(sent.length,1);assert.equal(sent[0].threadId,null);assert.equal(sent[0].surface,'facebook-popup');assert.equal(sent[0].recipientId,'100000000000011');
+    ok('floating chat on a /messages/t/ URL uses the window context, not the page thread');
     await page.context().close();
     // bridge not ready banner
     page=await open('https://www.messenger.com/e2ee/t/90001',pageHtml(false),{notReady:true});

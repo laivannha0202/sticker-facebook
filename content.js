@@ -20,6 +20,9 @@
 
   const isMessenger=()=>/(^|\.)messenger\.com$/.test(location.hostname);
 
+  // c_user không phải cookie httpOnly: dùng để gắn bộ nhớ đệm/ánh xạ với đúng tài khoản đang dùng trang.
+  function viewerId(){ return (document.cookie.match(/(?:^|;\s*)c_user=(\d{5,20})/)||[])[1]||null; }
+
   function surfaceOf(snap){
     if(snap.surface==='popup') return 'facebook-popup';
     return isMessenger()?'messenger-web':'facebook-messages';
@@ -36,16 +39,22 @@
   }
 
   // Identity comes only from the active conversation header/info panel or the popup's own header.
+  // Ngữ cảnh được xác định theo CHÍNH ô nhập (không theo URL trang chính): cửa sổ chat nổi trên
+  // facebook.com luôn là popup, kể cả khi URL đang là /messages/t/<id> hoặc đang xem bài viết.
+  const isFacebookHost=()=>/(^|\.)facebook\.com$/.test(location.hostname);
   function snapshot(composer){
     const loc=location;
-    const threadId=LOGIC.threadIdFromPath(loc.pathname);
-    if(threadId){
+    if(composer.closest('[role="article"]')) return {surface:'none',url:loc.href,threadId:null,identity:null,identityKey:null,contextKey:null};
+    const popupRoot=isFacebookHost()?popupRootFor(composer):null;
+    const threadId=popupRoot?null:LOGIC.threadIdFromPath(loc.pathname);
+    const inMain=!!composer.closest('[role="main"]');
+    if(threadId&&(inMain||isMessenger())){
       const identity=ChatRecipient.uniqueIdentity(LOGIC.pageHeaderLinks(document))||null;
       const identityKey=LOGIC.identityKey(identity);
       return {surface:'page',url:loc.href,threadId,identity,identityKey,contextKey:LOGIC.contextKey({threadId})};
     }
-    if(LOGIC.isFacebookPopupSurface(loc)){
-      const root=popupRootFor(composer);
+    if(popupRoot){
+      const root=popupRoot;
       const identity=root?ChatRecipient.uniqueIdentity(LOGIC.popupHeaderLinks(root))||null:null;
       const identityKey=LOGIC.identityKey(identity);
       return {surface:'popup',url:loc.href,threadId:null,identity,identityKey,
@@ -57,12 +66,15 @@
   async function resolveFor(snap){
     if(!snap.identity) return null;
     const key=(snap.threadId||'')+'|'+snap.identityKey;
-    let r=resolvedCache.get(key);
+    const viewer=viewerId();
+    if(!viewer) return null;
+    const scoped=viewer+'|'+key;
+    let r=resolvedCache.get(scoped);
     if(!r){
       try{
         const data=await call({type:'bridge-resolve-chat',threadId:snap.threadId,identity:snap.identity});
         r={ok:true,recipientId:String(data.recipientId)};
-        resolvedCache.set(key,r);
+        resolvedCache.set(scoped,r);
       }catch(err){
         r={ok:false,error:err.message};
       }
@@ -73,7 +85,10 @@
   async function planFor(snap){
     const resolved=await resolveFor(snap);
     const {routeBindings={}}=await chrome.storage.local.get({routeBindings:{}});
-    const bindKey=snap.surface==='popup'?(snap.identityKey?'popup:'+snap.identityKey:null):snap.threadId;
+    const viewer=viewerId();
+    const rawKey=snap.surface==='popup'?(snap.identityKey?'popup:'+snap.identityKey:null):snap.threadId;
+    // Ánh xạ người nhận gắn với tài khoản Facebook đang đăng nhập: đổi tài khoản thì ánh xạ cũ không được dùng.
+    const bindKey=rawKey&&viewer?viewer+':'+rawKey:null;
     const stored=bindKey?routeBindings[bindKey]:null;
     let routes=null;
     if(snap.surface==='page'&&!snap.identityKey&&!stored){
@@ -82,33 +97,12 @@
     return LOGIC.planSend({surface:snap.surface,threadId:snap.threadId,identityKey:snap.identityKey,resolved,stored,routes});
   }
 
-  async function staticWebp(url){
-    const p=LOGIC.parseDataUrl(url);
-    if(!p) throw Error('Định dạng sticker không hỗ trợ.');
-    const bin=atob(p.base64);
-    const bytes=new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
-    const bmp=await createImageBitmap(new Blob([bytes],{type:p.mime}));
-    const canvas=document.createElement('canvas');
-    canvas.width=512; canvas.height=512;
-    const ctx=canvas.getContext('2d');
-    const s=Math.min(480/bmp.width,480/bmp.height);
-    const w=bmp.width*s, h=bmp.height*s;
-    ctx.drawImage(bmp,(512-w)/2,(512-h)/2,w,h);
-    bmp.close();
-    const out=LOGIC.parseDataUrl(canvas.toDataURL('image/webp',1));
-    if(!out) throw Error('Trình duyệt không xuất được WebP.');
-    return out.base64;
-  }
-
   async function stickerWebp(sticker){
     const data=await library.getData([sticker.id]);
     const url=data&&data[sticker.id];
     if(!url) throw Error('Không đọc được dữ liệu sticker.');
-    if(!sticker.animated) return staticWebp(url);
-    const p=LOGIC.parseDataUrl(url);
-    if(!p||p.mime!=='image/webp') throw Error('Sticker động không phải WebP.');
-    return p.base64;
+    const out=await StickerPrep.prepare(url,{encode:async(frames,delays)=>call({type:'bridge-encode',frames,delays})});
+    return out.base64;
   }
 
   async function deliver(sticker,session){
@@ -136,7 +130,7 @@
     try{
       await library.markUsed(sticker.id);
     }catch{}
-    session.ui.setStatus('Đã gửi','ok');
+    session.ui.setStatus('Đã gửi lệnh tới Messenger','ok');
     setTimeout(()=>{ if(activeSession===session) session.ui.close(true); },900);
   }
 
@@ -157,7 +151,9 @@
     const session=activeSession;
     if(!session||!session.pairKey) throw Error('Không có cuộc trò chuyện để liên kết.');
     const {routeBindings={}}=await chrome.storage.local.get({routeBindings:{}});
-    routeBindings[session.pairKey]=String(route.recipientId);
+    const viewer=viewerId();
+    if(!viewer) throw Error('Không xác định được tài khoản Facebook đang đăng nhập.');
+    routeBindings[viewer+':'+session.pairKey]=String(route.recipientId);
     await chrome.storage.local.set({routeBindings});
   }
 
@@ -185,6 +181,7 @@
     }
     for(const composer of document.querySelectorAll(COMPOSER)){
       if(!LOGIC.isVisible(composer)) continue;
+      if(snapshot(composer).surface==='none') continue;
       if([...document.querySelectorAll('[data-sticker-picker-host]')].some(h=>h.__composer===composer)) continue;
       const container=composer.closest('form')||composer.parentElement;
       if(!container) continue;

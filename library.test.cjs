@@ -46,3 +46,22 @@ test('concurrent adds are serialized without losing items',async()=>{
   await Promise.all([1,2,3,4,5].map(i=>lib.add({name:'s'+i,dataUrl:png})));
   assert.equal((await lib.load()).stickers.length,5);
 });
+function instance(){delete require.cache[require.resolve('./library.js')];return require('./library.js');}
+test('two contexts with stale caches never overwrite each other index',async()=>{
+  const area=fake();const a=instance();a.use(area);const b=instance();b.use(area);
+  await a.load();await b.load();
+  await Promise.all([a.add({name:'A',dataUrl:png}),b.add({name:'B',dataUrl:webp,animated:true})]);
+  await a.update((await a.load()).stickers[0].id,{name:'A2'});
+  const c=instance();c.use(area);const names=(await c.load()).stickers.map(s=>s.name).sort();
+  assert.deepEqual(names,['A2','B']);
+});
+test('failed replace-import keeps the existing library untouched',async()=>{
+  const area=fake();lib.use(area);await lib.add({name:'giữ',dataUrl:webp,animated:true});
+  await assert.rejects(lib.importAll({version:2,packs:[],stickers:[{name:'x',data:'javascript:1'}]},{replace:true}),/không hợp lệ/);
+  const index=await lib.load();assert.equal(index.stickers.length,1);assert.ok((await lib.getData([index.stickers[0].id]))[index.stickers[0].id]);
+});
+test('backup contains image data for animated stickers and survives round trip',async()=>{
+  lib.use(fake());await lib.add({name:'nha',dataUrl:webp,animated:true});
+  const backup=await lib.exportAll();assert.equal(backup.stickers[0].data,webp);assert.equal(backup.stickers[0].animated,true);
+  lib.use(fake());await lib.importAll(backup);const s=(await lib.load()).stickers[0];assert.equal(s.animated,true);assert.equal(s.mime,'image/webp');
+});
